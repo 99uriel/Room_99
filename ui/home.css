@@ -49,12 +49,29 @@
 .hm-card b{font:400 18px var(--cooper);color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hm-card small{font:13px var(--book);color:var(--mu)}
 .hm-empty{color:var(--mu);font-size:15px}
-.hm-del{position:absolute;top:10px;right:10px;display:grid;place-items:center;width:30px;height:30px;border-radius:8px;color:var(--mu);opacity:0;transition:opacity .12s}
-.hm-del svg{width:16px;height:16px}
-.hm-card:hover .hm-del,.hm-del:focus{opacity:1}
-.hm-del:hover{background:var(--heath);color:var(--cream)}
-.hm-ask{display:none;position:absolute;inset:0;border-radius:14px;background:rgba(38,27,21,.96);padding:14px;
-  flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;font:14px var(--med);color:var(--tx);text-align:center}
-.hm-card.ask .hm-ask{display:flex}
-.hm-ask .btn{padding:6px 14px}
-.hm-ask .btn.pri{background:var(--heath);color:var(--cream)}
+.hm-acts{position:absolute;top:10px;right:10px;display:flex;gap:6px}
+.hm-ic{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--p3);color:var(--tx);transition:background .12s,color .12s}
+.hm-ic svg{width:17px;height:17px}
+.hm-ic:hover{background:var(--ochre);color:var(--night)}
+.hm-ic.del:hover{background:var(--heath);color:var(--cream)}
+.hm-card.focus{border-color:var(--ochre);box-shadow:0 0 0 3px rgba(187,121,53,.45)}
+/* con la ventana abierta se apaga todo menos la tarjeta del proyecto */
+.home.dlg .hm-in>*:not(.hm-list),.home.dlg .hm-card:not(.focus){opacity:.28;transition:opacity .15s}
+.hm-dlg{position:fixed;inset:0;z-index:5;display:flex;justify-content:center;align-items:flex-start}
+.hm-dlg[hidden]{display:none}
+.hm-box{width:400px;padding:26px 26px 22px;border-radius:18px;background:var(--oil);border:1px solid var(--line);
+  box-shadow:0 24px 60px rgba(0,0,0,.6);text-align:center;animation:fadeUp .18s both}
+.hm-bic{display:grid;place-items:center;width:54px;height:54px;margin:0 auto 12px;border-radius:50%;background:var(--ochre);color:var(--night)}
+.hm-bic.del{background:var(--heath);color:var(--cream)}
+.hm-bic svg{width:26px;height:26px}
+.hm-box h4{font:400 22px var(--cooper);color:var(--tx);margin-bottom:12px}
+.hm-who{padding:10px 12px;border-radius:10px;background:var(--p2);border:1px solid var(--line);margin-bottom:12px}
+.hm-who b{display:block;font:400 18px var(--cooper);color:var(--cream);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hm-who small{font:13px var(--book);color:var(--mu)}
+.hm-box p{font:14px/1.45 var(--book);color:var(--mu);margin-bottom:18px}
+.hm-box input{width:100%;padding:11px 14px;margin-bottom:18px;border-radius:10px;border:1px solid var(--line);background:var(--p2);color:var(--tx);font-size:16px;outline:none;user-select:text}
+.hm-box input:focus{border-color:var(--ochre)}
+.hm-btns{display:flex;gap:10px;justify-content:center}
+.hm-btns .btn{min-width:120px;padding:10px 16px}
+.hm-btns .danger{background:var(--heath);color:var(--cream)}
+.hm-btns .danger:hover{filter:brightness(1.2)}

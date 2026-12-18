@@ -108,7 +108,7 @@ Los VST3 usan `"vst3:<identificador>"` tal como los devuelve `getAvailablePedals
 
 ## Módulos
 
-- Proyectos: `listProjects()`, `openProject(name)`, `newProject(name)` → estado o `{ error }`; `deleteProject(name)` → lista o `{ error }` (a la papelera; nunca el abierto); al cambiar de proyecto llega el evento `lyrics`.
+- Proyectos: `listProjects()`, `openProject(name)`, `newProject(name)` → estado o `{ error }`; `deleteProject(name)` → lista o `{ error }` (a la papelera; nunca el abierto); `renameProject(from, to)` → `{ list, state }` o `{ error }`; al cambiar de proyecto llega el evento `lyrics`.
 - Asistente: ver docs/ASISTENTE.md. Afinador: docs/AFINADOR.md. Tonalidad: docs/TONALIDAD.md.
 - Letra: `getLyrics()` → `{ text }`, `setLyrics(text)` → `null` (archivo `letra.cho` en la carpeta del proyecto). Ver docs/LETRA.md.
 

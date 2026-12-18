@@ -11,6 +11,8 @@ const PEDAL = `<svg class="pd" viewBox="0 0 256 256" aria-hidden="true">
   <g class="fs"><circle cx="128" cy="192" r="27" fill="#ECD8B8"/><circle cx="128" cy="192" r="15" fill="none" stroke="#BB7935" stroke-width="5"/></g>
 </svg>`;
 
+const TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M5.5 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5L18.5 7M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7"/></svg>';
+const PENCIL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 function when(ms) {
@@ -37,6 +39,7 @@ export function initHome({ onState }) {
         <h3>Proyectos guardados</h3>
         <div class="hm-list" id="hmList"></div>
       </div>
+      <div class="hm-dlg" id="hmDlg" hidden></div>
     </div>`);
 
   const home = document.getElementById('home'), list = document.getElementById('hmList');
@@ -50,8 +53,10 @@ export function initHome({ onState }) {
       <button class="hm-card${p.current ? ' cur' : ''}" data-name="${esc(p.name)}">
         <svg viewBox="0 0 40 24" preserveAspectRatio="none" class="wv"><path d="M0 12h4l2-7 3 14 3-10 3 6 2-3h3l2-8 3 16 3-11 2 5 3-2h7"/></svg>
         <b>${esc(p.name)}</b><small>${p.current ? 'Abierto · ' : ''}${when(p.modified)}</small>
-        ${p.current ? '' : `<span class="hm-del" role="button" title="Borrar proyecto"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg></span>`}
-        <span class="hm-ask">¿Borrar? Se va a la papelera <span class="btn pri" data-act="yes">Borrar</span><span class="btn" data-act="no">No</span></span>
+        <span class="hm-acts">
+          <span class="hm-ic" role="button" data-act="rename" title="Renombrar">${PENCIL}</span>
+          ${p.current ? '' : `<span class="hm-ic del" role="button" data-act="delete" title="Borrar">${TRASH}</span>`}
+        </span>
       </button>`).join('') : '<p class="hm-empty">Aún no tienes proyectos. Crea el primero.</p>';
     closeBtn.hidden = !opened;
     home.hidden = false;
@@ -66,20 +71,56 @@ export function initHome({ onState }) {
     hide();
   }
 
-  list.addEventListener('click', async (e) => {
+  // Ventana al centro: dice qué proyecto es y resalta su tarjeta detrás.
+  const dlg = document.getElementById('hmDlg');
+  let dlgCard = null;
+  function closeDlg() { dlg.hidden = true; home.classList.remove('dlg'); if (dlgCard) dlgCard.classList.remove('focus'); dlgCard = null; }
+  function ask(card, kind) {
+    const n = card.dataset.name, when = card.querySelector('small').textContent;
+    dlgCard = card; card.classList.add('focus');
+    dlg.innerHTML = kind === 'delete' ? `
+      <form class="hm-box"><div class="hm-bic del">${TRASH}</div><h4>¿Borrar este proyecto?</h4>
+        <div class="hm-who"><b>${esc(n)}</b><small>${esc(when)}</small></div>
+        <p>Se va a la Papelera de reciclaje de Windows con sus grabaciones. Desde ahí lo puedes recuperar.</p>
+        <div class="hm-btns"><button type="button" class="btn" data-x>Cancelar</button><button class="btn danger">Borrar</button></div></form>` : `
+      <form class="hm-box"><div class="hm-bic">${PENCIL}</div><h4>Renombrar proyecto</h4>
+        <div class="hm-who"><b>${esc(n)}</b><small>${esc(when)}</small></div>
+        <input maxlength="60" value="${esc(n)}" placeholder="Nuevo nombre" autocomplete="off">
+        <div class="hm-btns"><button type="button" class="btn" data-x>Cancelar</button><button class="btn pri">Guardar</button></div></form>`;
+    dlg.hidden = false; home.classList.add('dlg');
+    // Al centro, pero sin encimarse en la tarjeta: debajo de ella, o arriba si no cabe.
+    const box = dlg.querySelector('.hm-box'), r = card.getBoundingClientRect(), h = box.offsetHeight, gap = 24;
+    let top = (innerHeight - h) / 2;
+    if (top < r.bottom + gap && top + h > r.top - gap) top = r.bottom + gap + h <= innerHeight ? r.bottom + gap : Math.max(8, r.top - gap - h);
+    box.style.marginTop = top + 'px';
+    const inp = dlg.querySelector('input');
+    if (inp) { inp.focus(); inp.select(); } else dlg.querySelector('.danger').focus();
+    dlg.querySelector('[data-x]').onclick = closeDlg;
+    dlg.querySelector('form').onsubmit = async (e) => {
+      e.preventDefault();
+      if (kind === 'delete') {
+        const r = await call('deleteProject', n);
+        if (r && r.error) { toast(r.error, 'error'); return; }
+        closeDlg(); toast(`"${n}" se mandó a la papelera`); show(r);
+      } else {
+        const to = inp.value.trim();
+        if (!to || to === n) { closeDlg(); return; }
+        const r = await call('renameProject', n, to);
+        if (!r || r.error) { toast(r ? r.error : 'No se pudo renombrar', 'error'); return; }
+        closeDlg();
+        if (card.classList.contains('cur')) onState(r.state);
+        show(r.list);
+      }
+    };
+  }
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) closeDlg(); });
+
+  list.addEventListener('click', (e) => {
     const c = e.target.closest('.hm-card');
     if (!c) return;
-    if (e.target.closest('.hm-del')) { list.querySelectorAll('.ask').forEach((x) => x.classList.remove('ask')); c.classList.add('ask'); return; }
     const act = e.target.closest('[data-act]');
-    if (act) {
-      c.classList.remove('ask');
-      if (act.dataset.act === 'yes') {
-        const r = await call('deleteProject', c.dataset.name);
-        if (r && r.error) toast(r.error, 'error'); else { toast(`"${c.dataset.name}" se mandó a la papelera`); show(r); }
-      }
-      return;
-    }
-    if (!c.classList.contains('ask')) open('openProject', c.dataset.name);
+    if (act) ask(c, act.dataset.act);
+    else open('openProject', c.dataset.name);
   });
   document.getElementById('hmNew').addEventListener('click', () => { form.hidden = false; name.value = ''; name.focus(); });
   document.getElementById('hmCancel').addEventListener('click', () => { form.hidden = true; });
@@ -87,6 +128,7 @@ export function initHome({ onState }) {
   closeBtn.addEventListener('click', hide);
   document.querySelector('.top .logo').addEventListener('click', show);
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !dlg.hidden) { e.stopPropagation(); closeDlg(); return; }
     if (e.key === 'Escape' && !home.hidden && opened) { e.stopPropagation(); hide(); }
   }, true);
 

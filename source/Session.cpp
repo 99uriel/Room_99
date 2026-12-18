@@ -304,6 +304,44 @@ juce::var Session::deleteProject (const juce::String& name)
     return listProjects();
 }
 
+juce::var Session::renameProject (const juce::String& from, const juce::String& to)
+{
+    const juce::File root (ROOM99_SESSIONS_DIR);
+    auto folder = root.getChildFile (juce::File::createLegalFileName (from));
+    auto newName = juce::File::createLegalFileName (to.trim()).trim();
+
+    if (from.isEmpty() || folder.getParentDirectory() != root || ! folder.isDirectory())
+        return makeObject ({ { "error", text ("No encontré ese proyecto.") } });
+    if (newName.isEmpty())
+        return makeObject ({ { "error", text ("Escribe un nombre.") } });
+
+    auto target = root.getChildFile (newName);
+    if (target == folder)
+        return makeObject ({ { "list", listProjects() }, { "state", getState() } });
+    if (target.exists() && ! target.getFullPathName().equalsIgnoreCase (folder.getFullPathName()))
+        return makeObject ({ { "error", text ("Ya hay un proyecto con ese nombre.") } });
+
+    const bool isOpen = folder == sessionFolder;
+    if (isOpen && ! canSwitchProject())
+        return makeObject ({ { "error", text ("Ahora no se puede renombrar este proyecto.") } });
+
+    if (isOpen)
+        closeSession();
+
+    const bool moved = folder.moveFileTo (target);
+
+    if (isOpen)
+    {
+        openSession (moved ? target : folder);
+        engine.getPropertyStorage().getPropertiesFile().setValue (lastProjectKey, sessionFolder.getFileName());
+    }
+
+    if (! moved)
+        return makeObject ({ { "error", text ("No se pudo renombrar (¿está abierta la carpeta en otro programa?).") } });
+
+    return makeObject ({ { "list", listProjects() }, { "state", getState() } });
+}
+
 juce::var Session::newProject (const juce::String& name)
 {
     if (! canSwitchProject())
@@ -372,6 +410,7 @@ void Session::openSession (const juce::File& folder)
         edit = te::createEmptyEdit (engine, editFile);
 
     edit->playInStopEnabled = true;
+    edit->alwaysUseRelativePaths = true;   // takes stay valid when the project folder is renamed
     edit->getTransport().addListener (this);
 
     if (isNew)

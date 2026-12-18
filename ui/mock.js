@@ -235,6 +235,7 @@ export function createMock(emit) {
     getState: () => st,
     listProjects: () => projects.map((p) => ({ ...p, current: p.name === st.session.name })),
     openProject(n) { st.session.name = n; return st; },
+    renameProject(a, b) { const p = projects.find((x) => x.name === a); if (!p) return { error: 'No encontré ese proyecto.' }; if (a === st.session.name) st.session.name = b; p.name = b; return { list: api.listProjects(), state: st }; },
     deleteProject(n) { const i = projects.findIndex((p) => p.name === n); if (i >= 0) projects.splice(i, 1); return api.listProjects(); },
     newProject(n) { n = n || 'Nuevo cover'; projects.unshift({ name: n, modified: Date.now() }); st.session.name = n; return st; },
     transport,
