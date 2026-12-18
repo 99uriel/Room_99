@@ -18,7 +18,9 @@ juce_add_gui_app(Room99
     VERSION 0.1.0
     NEEDS_WEBVIEW2 TRUE
     NEEDS_CURL FALSE
-    MICROPHONE_PERMISSION_ENABLED TRUE)
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/resources/icono-256.png"
+    ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/resources/icono-16.png")
 
 target_compile_features(Room99 PRIVATE cxx_std_20)
 
