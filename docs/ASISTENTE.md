@@ -1,0 +1,74 @@
+# Room 99 — Asistente de mezcla y máster (v1)
+
+Works offline from rules, with no cloud and no API keys. It has two separate halves, so an LLM could later replace the second one:
+
+1. **Analysis** (`room99::assistant::Assistant::analyse`, C++): it renders each **audible** track solo through its pedals and fader with `te::EditRenderer` (32-bit float WAV, the whole song plus a 0.5 s tail, on the render thread). **Muted** tracks are read straight from their clips' files, with the fader applied and no pedals. Every track is analysed in 100 ms frames: K-weighted loudness (BS.1770), energy, peak, and 5 bands from an FFT (graves <150 Hz, cuerpo 150–500 Hz, medios 500 Hz–2 kHz, presencia 2–5 kHz, aire >8 kHz). The rendered tracks are then summed into the pre-master mix, and `exporter::measure()` gives its LUFS and true peak. If the master has plugins or a volume change, it also renders the song "as the export would sound". This all runs on the render thread plus one background thread, so it never blocks the message thread or the audio thread. Playback stops while it runs, as it does for an export.
+2. **Suggestions** (`room99::assistant::suggest(analysis)`, a pure function): analysis JSON in, report JSON out.
+
+`apply(payload)` performs one suggestion with existing engine operations: `Session::setTrack` (volume/pan), `pedals::add` plus built-in EQ/compressor values, and an EQ → compressor → limiter chain on `edit.getMasterPluginList()`. The plugins the assistant creates carry the property `room99Assistant=<tag>`, so applying again updates them instead of stacking duplicates. The assistant never mutes anything.
+
+## Contract additions (add them to CONTRATO.md)
+
+| Name | Arguments | Returns |
+|---|---|---|
+| `assistantAnalyze` | — | `{ analysis, report }` \| `{ error }` \| `{ cancelled: true }` (when it finishes, which can take a while) |
+| `assistantApply` | `payload` or `payload[]` (a suggestion's `apply`) | `{ ok, message, undo, state }` \| `{ error }` (`undo` is another payload, or an array of them) |
+| `assistantCancel` | — | `null` |
+
+Event `"assistantProgress"`: `{ progress: 0..1, label: "Escuchando «Mi voz» (2 de 6)" }`.
+
+`apply` payloads (values in real units):
+- `{ op:"setTrack", trackId, prop:"volume"|"pan", value }`
+- `{ op:"pedal", trackId, type:"eq"|"compressor", tag, values }`: creates the tagged pedal, or updates it if it already exists. EQ: `loFreq loGain loQ midFreq1 midGain1 midQ1 midFreq2 midGain2 midQ2 hiFreq hiGain hiQ` (Hz, dB, Q). Compressor: `threshold` (dB), `ratio` (N:1, where 100 = limiter), `attack`/`release` (ms), `output` (dB).
+- `{ op:"removePedal", trackId, tag }`
+- `{ op:"masterChain", eq|null, glue|null, limiter|null }` (EQ and compressor values as above) · `{ op:"removeMasterChain" }`
+
+Report: `{ version, engine:"reglas", summary:[string], cards:[{ id, trackId?, title, kind:"master"|"mine"|"original", status:"ok"|"warn"|"bad", headline, note, metrics:[{label,value}], bands:{low,lowMid,mid,presence,air}, loudness? (master), suggestions:[{ id, title, text, reason, impact:"alto"|"medio"|"bajo", apply|null }] }] }`.
+Analysis: `{ version, session, seconds, sampleRate, targets:{lufs:-14,truePeak:-1}, tracks:[{ id,name,kind,role,volume,pan,mute,solo,audible,source:"render"|"clips"|"empty"|"error", faderGain, pedals, assistantPedals, lufs, peak, rms, crest, activeSeconds, levels:{p10,p50,p80,p90}, bands, recordingPeak }], balances:[{ trackId, role, balance, referenceId, referenceName, referenceBalance, gap, rule }], vocal:{ trackId, presenceBalance, overallBalance, maskedFraction, loudestPresenceTrackId, loudestPresenceTrackName, originalAudibleId }|null, mix:{ empty, pre, post, postMeasured, bands, levels, master:{ volumeDb, plugins, chain } } }`. A future LLM would receive `analysis` and return a `report` with the same shape.
+
+The rules (all thresholds are in `Assistant.cpp`):
+- **Level against the original**: compares my track against what plays with it. The reference is how the original stem of the same role sits against the other originals at 0 dB. With no original vocal, the reference is −1 dB.
+- **Low cut**: on my vocal when the graves band is above −14 dB (EQ low shelf at 90 Hz, −12 dB), or on my guitar when it is above −10 dB (80 Hz, −10 dB).
+- **Compressor on the vocal**: when p90−p10 is above 12 dB or the crest factor is above 18 dB.
+- **Presence masking**: when the music is more than 3 dB louder in 2–5 kHz in at least 45 % of the frames where I sing. The fix is +3 dB at 3 kHz on the vocal and −2.5 dB on the loudest track in that band.
+- **Recording checks**: a recording that hit the top (≥ −0.3 dBFS) or was recorded too quietly (< −30 dBFS) gets advice only, with no apply.
+- **Pan**: an instrument of mine that sits in the centre gets pan ±30.
+- **Audible original vocal**: suggests lowering it to −15 dB.
+- **Master**: a chain that reaches −14 LUFS / −1 dBTP. If the chain already exists, a fine adjustment instead.
+
+## Integration steps (I did not touch any existing file)
+
+1. **CMakeLists.txt**: `file(GLOB ROOM99_SOURCES CONFIGURE_DEPENDS source/*.cpp source/*.h source/assistant/*.cpp source/assistant/*.h)`
+2. **MainComponent.cpp**: add `#include "assistant/Assistant.h"`. In `createBrowserOptions()`, before the `return`:
+   ```cpp
+   auto assistant = std::make_shared<room99::assistant::Assistant> (s, [this] (const juce::Identifier& id, const juce::var& v) { emitToUi (id, v); });
+   ```
+   Then add these to the chain of `.withNativeFunction(...)` calls:
+   ```cpp
+   .withNativeFunction ("assistantAnalyze", [assistant] (const Args&, Completion done) { assistant->analyse (std::move (done)); })
+   .withNativeFunction ("assistantApply",   [assistant] (const Args& a, Completion done) { done (assistant->apply (argAt (a, 0))); })
+   .withNativeFunction ("assistantCancel",  [assistant] (const Args&, Completion done) { assistant->cancel(); done (juce::var()); })
+   ```
+   Change `exportWav` so that it does not render while the assistant is rendering:
+   ```cpp
+   .withNativeFunction ("exportWav", [&s, assistant] (const Args&, Completion done)
+   {
+       if (assistant->isBusy()) { auto* o = new juce::DynamicObject(); o->setProperty ("error", juce::String::fromUTF8 ("Espera a que termine el Asistente.")); done (juce::var (o)); return; }
+       s.exportWav (std::move (done));
+   })
+   ```
+   The browser's lambdas own the Assistant, which is destroyed with the browser (before `session`), and that destruction cancels any analysis in progress. Session does not change.
+3. **index.html**: add `<link rel="stylesheet" href="assistant.css">` after `styles.css`.
+4. **app.js**: add `import { toggleAssistant } from './assistant.js';`, then replace `el.btnAssist.addEventListener('click', () => toast('Muy pronto'));` with `el.btnAssist.addEventListener('click', toggleAssistant);`.
+
+## Verified
+- `Assistant.cpp` compiles with the project's flags (MSVC /W4) with 0 errors and 0 warnings. All the Tracktion/JUCE APIs it uses were checked against the headers in `third_party`.
+- UI: the mock in headless Edge at 1440×900, 1x → `docs/capturas/asistente-mock.png` (panel open after "Analizar mezcla"). The page used was a scratch copy of `ui/` with the `<link>` and a call to `openAssistant()`.
+- Not tested yet: the real engine (no build or app run, because another agent owns them).
+
+## Limits of v1
+- Muted tracks are measured from their files, with no pedals and ignoring clip speed or stretch. A mono file is spread to both channels with the pan law.
+- The roles (voz, guitarra, piano…) come from the track name.
+- Tracktion's compressor is not a brickwall limiter, so the true peak is checked by analysing again, which suggests the fine adjustment.
+- The analysis costs one render per audible track plus a sum of the mix. The app doesn't play during it.
+- Undo is per suggestion and lasts only while the panel is open.
