@@ -1,0 +1,74 @@
+/* Room 99 · afinador. Consola en el hueco izquierdo de la barra de transporte,
+   simétrica a "Modo cantar + entrada" de la derecha. Ver docs/AFINADOR.md.
+   Sin text-shadow ni filter: drop-shadow (en WebView2 dejan pixeles sueltos). */
+
+#tunerSlot,.tp>.tun-host{display:flex;align-items:center;min-width:0;container-type:inline-size}
+.tun-deck{justify-self:start;display:flex;align-items:center;gap:12px;max-width:100%;min-width:0;padding:6px 16px 6px 6px}
+.tun-deck.open{flex:1 1 auto;max-width:430px;padding-right:6px}
+.tun-deck .tb{flex:none}
+.tun-btn svg{width:21px;height:21px}
+.tun-btn.on{color:var(--ochre);border-color:#8a5523;background:radial-gradient(circle at 35% 28%,#4f3a2b,#2a1e17 78%)}
+.tun-btn.on:after{content:"";position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--ochre);box-shadow:0 0 6px var(--ochre)}
+.tun-lab{cursor:pointer;min-width:0}
+.tun-lab b{display:block;font:400 14.5px var(--cooper);color:var(--tx);white-space:nowrap}
+.tun-lab small{display:block;color:var(--mu);font-size:11.5px;white-space:nowrap}
+.tun-deck.open .tun-lab{display:none}
+.tun-deck:not(.open) .tun-scr{display:none}
+
+/* pantalla */
+.scr.tun-scr{width:auto;flex:1 1 auto;min-width:0;display:grid;grid-template-columns:auto minmax(64px,1fr) auto;align-items:center;column-gap:13px;padding:4px 15px 4px 14px}
+.tun-note{display:flex;align-items:baseline;min-width:58px;font-family:var(--cooper);color:var(--cream);line-height:1;white-space:nowrap}
+.tun-note b{font-weight:400;font-size:32px}
+.tun-note i{font-style:normal;font-size:17px;align-self:flex-start;margin:1px 0 0 1px}
+.tun-note sub{font-size:14px;color:var(--ochre);vertical-align:baseline;margin-left:2px}
+.tun-mid{min-width:0;display:flex;flex-direction:column;gap:6px}
+.tun-scale{position:relative;height:20px;margin:0 3px}
+.tun-scale .tk{position:absolute;top:5px;bottom:5px;width:1px;margin-left:-.5px;background:#33251d}
+.tun-scale .tk.c{top:1px;bottom:1px;background:#5a4a3c}
+.tun-scale .tk.e{top:3px;bottom:3px;background:#4d3b2e}
+.tun-zone{position:absolute;top:2px;bottom:2px;left:47%;width:6%;border-radius:2px;background:rgba(106,117,104,.22);box-shadow:inset 1px 0 0 rgba(141,155,137,.45),inset -1px 0 0 rgba(141,155,137,.45)}
+.tun-fill{position:absolute;left:50%;top:8px;height:4px;width:50%;border-radius:2px;background:rgba(187,121,53,.32);transform-origin:left center;transform:scaleX(0);will-change:transform}
+.tun-ndl{position:absolute;left:50%;top:-1px;bottom:-1px;width:4px;margin-left:-2px;border-radius:2px;background:var(--ochre);box-shadow:0 0 7px rgba(187,121,53,.55);will-change:transform}
+.tun-row{display:flex;align-items:center;gap:8px;min-width:0}
+.tun-st{flex:1;min-width:0;display:flex;align-items:center;gap:7px;font:400 9.5px var(--med);letter-spacing:1.5px;color:var(--ochre);white-space:nowrap;overflow:hidden}
+.tun-st:before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--ochre);box-shadow:0 0 7px var(--ochre)}
+.tun-st span{overflow:hidden;text-overflow:ellipsis}
+.tun-ref{flex:none;padding:1px 5px;margin-right:-5px;border-radius:5px;font:700 9px var(--rock);letter-spacing:1px;color:#8d8478}
+.tun-ref:hover{background:#1f1915;color:var(--cream)}
+.tun-read{display:flex;flex-direction:column;align-items:flex-end;min-width:52px;white-space:nowrap}
+.tun-c{font:400 22px/1 var(--cooper);color:var(--cream);font-variant-numeric:tabular-nums}
+.tun-c em{font-style:normal;font-size:12px;color:#8d8478;margin-left:1px}
+.tun-hz{margin-top:4px;font:400 10.5px var(--rock);color:#8d8478;font-variant-numeric:tabular-nums}
+
+/* afinado: todo en verde Willow */
+.tun-scr.ok .tun-note,.tun-scr.ok .tun-c{color:#b3c4ad}
+.tun-scr.ok .tun-note sub{color:#8d9b89}
+.tun-scr.ok .tun-zone{background:rgba(106,117,104,.55);box-shadow:inset 1px 0 0 #a3b49f,inset -1px 0 0 #a3b49f}
+.tun-scr.ok .tun-ndl{background:#c4d3bf;box-shadow:0 0 8px rgba(163,180,159,.6)}
+.tun-scr.ok .tun-fill{background:rgba(141,155,137,.3)}
+.tun-scr.ok .tun-st{color:#a3b49f}
+.tun-scr.ok .tun-st:before{background:#a3b49f;box-shadow:0 0 7px #a3b49f}
+
+/* sin nota: atenuado */
+.tun-scr.idle .tun-note,.tun-scr.idle .tun-c{color:#4d3b2e}
+.tun-scr.idle .tun-note sub{color:#4d3b2e}
+.tun-scr.idle .tun-ndl{background:#4d3b2e;box-shadow:none}
+.tun-scr.idle .tun-fill{opacity:0}
+.tun-scr.idle .tun-st{color:#8d8478}
+.tun-scr.idle .tun-st:before{background:#4d3b2e;box-shadow:none}
+
+/* hueco angosto (ventanas chicas) */
+@container (max-width:390px){
+  .scr.tun-scr{column-gap:10px;padding:4px 12px}
+  .tun-hz{display:none}
+}
+@container (max-width:300px){
+  .tun-ref{display:none}
+  .tun-deck:not(.open) .tun-lab small{display:none}
+}
+@container (max-width:240px){
+  .scr.tun-scr{grid-template-columns:auto auto;justify-content:space-between}
+  .tun-mid{display:none}
+  .tun-deck:not(.open) .tun-lab{display:none}
+  .tun-deck:not(.open){padding-right:6px}
+}
