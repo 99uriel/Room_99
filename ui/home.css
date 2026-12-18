@@ -24,8 +24,8 @@
 .home[hidden]{display:none}
 .hm-in{max-width:1040px;margin:0 auto;padding:56px 48px}
 .hm-top{display:flex;align-items:center;gap:16px;margin-bottom:40px}
-.hm-top .pd{width:64px;height:64px}
-.hm-top b{display:block;font:700 30px var(--rock);letter-spacing:.1em;color:var(--cream)}
+.hm-top .pd{width:120px;height:120px;margin:-14px -22px -14px -30px}
+.hm-top b{display:block;font:700 40px var(--rock);letter-spacing:.1em;color:var(--cream)}
 .hm-top small{font:15px var(--book);color:var(--mu)}
 .hm-x{margin-left:auto;padding:9px 16px;border:1px solid var(--line);border-radius:10px;color:var(--tx)}
 .hm-x:hover{background:var(--p3)}
