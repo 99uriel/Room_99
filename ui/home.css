@@ -49,3 +49,12 @@
 .hm-card b{font:400 18px var(--cooper);color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hm-card small{font:13px var(--book);color:var(--mu)}
 .hm-empty{color:var(--mu);font-size:15px}
+.hm-del{position:absolute;top:10px;right:10px;display:grid;place-items:center;width:30px;height:30px;border-radius:8px;color:var(--mu);opacity:0;transition:opacity .12s}
+.hm-del svg{width:16px;height:16px}
+.hm-card:hover .hm-del,.hm-del:focus{opacity:1}
+.hm-del:hover{background:var(--heath);color:var(--cream)}
+.hm-ask{display:none;position:absolute;inset:0;border-radius:14px;background:rgba(38,27,21,.96);padding:14px;
+  flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;font:14px var(--med);color:var(--tx);text-align:center}
+.hm-card.ask .hm-ask{display:flex}
+.hm-ask .btn{padding:6px 14px}
+.hm-ask .btn.pri{background:var(--heath);color:var(--cream)}

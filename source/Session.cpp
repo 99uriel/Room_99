@@ -287,6 +287,23 @@ juce::var Session::openProject (const juce::String& name)
     return getState();
 }
 
+juce::var Session::deleteProject (const juce::String& name)
+{
+    const juce::File root (ROOM99_SESSIONS_DIR);
+    auto folder = root.getChildFile (juce::File::createLegalFileName (name));
+
+    if (name.isEmpty() || folder.getParentDirectory() != root || ! folder.isDirectory())
+        return makeObject ({ { "error", text ("No encontré ese proyecto.") } });
+
+    if (folder == sessionFolder)
+        return makeObject ({ { "error", text ("Abre otro proyecto antes de borrar este.") } });
+
+    if (! folder.moveToTrash())
+        return makeObject ({ { "error", text ("No se pudo mandar a la papelera.") } });
+
+    return listProjects();
+}
+
 juce::var Session::newProject (const juce::String& name)
 {
     if (! canSwitchProject())

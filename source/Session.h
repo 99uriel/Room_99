@@ -58,6 +58,7 @@ public:
     juce::var listProjects();
     juce::var openProject (const juce::String& name);   // returns state, or { error }
     juce::var newProject (const juce::String& name);    // creates a unique folder and opens it
+    juce::var deleteProject (const juce::String& name); // moves it to the Recycle Bin; not the open one
 
     void importOriginals (std::function<void (juce::var)> done);
     void getPeaks (const juce::String& clipId, int numPoints, std::function<void (juce::var)> done);

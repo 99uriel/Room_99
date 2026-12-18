@@ -44,12 +44,14 @@ export function initHome({ onState }) {
   const closeBtn = document.getElementById('hmClose');
   let opened = false;   // ya hay un proyecto abierto desde Inicio (se puede volver con Esc)
 
-  async function show() {
-    const projects = await call('listProjects').catch(() => []);
+  async function show(given) {
+    const projects = Array.isArray(given) ? given : await call('listProjects').catch(() => []);
     list.innerHTML = projects.length ? projects.map((p) => `
       <button class="hm-card${p.current ? ' cur' : ''}" data-name="${esc(p.name)}">
         <svg viewBox="0 0 40 24" preserveAspectRatio="none" class="wv"><path d="M0 12h4l2-7 3 14 3-10 3 6 2-3h3l2-8 3 16 3-11 2 5 3-2h7"/></svg>
         <b>${esc(p.name)}</b><small>${p.current ? 'Abierto · ' : ''}${when(p.modified)}</small>
+        ${p.current ? '' : `<span class="hm-del" role="button" title="Borrar proyecto"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg></span>`}
+        <span class="hm-ask">¿Borrar? Se va a la papelera <span class="btn pri" data-act="yes">Borrar</span><span class="btn" data-act="no">No</span></span>
       </button>`).join('') : '<p class="hm-empty">Aún no tienes proyectos. Crea el primero.</p>';
     closeBtn.hidden = !opened;
     home.hidden = false;
@@ -64,7 +66,21 @@ export function initHome({ onState }) {
     hide();
   }
 
-  list.addEventListener('click', (e) => { const c = e.target.closest('.hm-card'); if (c) open('openProject', c.dataset.name); });
+  list.addEventListener('click', async (e) => {
+    const c = e.target.closest('.hm-card');
+    if (!c) return;
+    if (e.target.closest('.hm-del')) { list.querySelectorAll('.ask').forEach((x) => x.classList.remove('ask')); c.classList.add('ask'); return; }
+    const act = e.target.closest('[data-act]');
+    if (act) {
+      c.classList.remove('ask');
+      if (act.dataset.act === 'yes') {
+        const r = await call('deleteProject', c.dataset.name);
+        if (r && r.error) toast(r.error, 'error'); else { toast(`"${c.dataset.name}" se mandó a la papelera`); show(r); }
+      }
+      return;
+    }
+    if (!c.classList.contains('ask')) open('openProject', c.dataset.name);
+  });
   document.getElementById('hmNew').addEventListener('click', () => { form.hidden = false; name.value = ''; name.focus(); });
   document.getElementById('hmCancel').addEventListener('click', () => { form.hidden = true; });
   form.addEventListener('submit', (e) => { e.preventDefault(); open('newProject', name.value.trim()); });
