@@ -9,17 +9,25 @@ namespace te = tracktion;
     Owns the Tracktion engine and the open cover session (one Edit), and turns
     them into the plain JSON-like values described in docs/CONTRATO.md.
 
-    Everything here runs on the message thread unless noted.
+    Everything here runs on the message thread. The only background work is reading
+    peaks and copying imported files; their results come back to the message thread
+    and are dropped if the Session has gone.
 */
 class Session  : private juce::Timer,
-                 private juce::ChangeListener
+                 private juce::ChangeListener,
+                 private te::TransportControl::Listener
 {
 public:
-    /** Sends an event to the UI ("tick", "state", "toast"). */
+    /** Sends an event to the UI ("tick", "state", "toast", "exportProgress").
+        The payload must be used (serialised) before the call returns: the tick object is reused. */
     using Emitter = std::function<void (const juce::Identifier&, const juce::var&)>;
 
     explicit Session (Emitter);
     ~Session() override;
+
+    /** Stops the timer and cancels background jobs, so nothing calls back into the UI.
+        Call it before destroying whatever the Emitter and the completions talk to. */
+    void shutdown();
 
     te::Engine& getEngine() noexcept                        { return engine; }
     te::AudioTrack* findTrack (const juce::String& trackId) const;
@@ -39,10 +47,18 @@ public:
     void getPeaks (const juce::String& clipId, int numPoints, std::function<void (juce::var)> done);
     void showAudioSettings();
     void exportWav (std::function<void (juce::var)> done);
+
     bool isExporting() const noexcept                       { return exporting; }
+    bool isImporting() const noexcept                       { return importing; }
+
+    /** False (after telling the user why) while the Edit mustn't change shape: during an export or an import. */
+    bool canChangeStructure();
 
     void toast (const juce::String& message, bool isError = false);
     void save();
+
+    /** Schedules an autosave a couple of seconds after the last change. */
+    void markChanged();
 
 private:
     //==============================================================================
@@ -51,30 +67,49 @@ private:
     std::unique_ptr<te::Edit> edit;
     juce::File sessionFolder;
 
-    juce::String currentInput;
+    juce::String currentInput;          // Tracktion's device name, e.g. "Input channel 1"
+    te::EditItemID armedTrackId;        // the track the user armed, kept across device changes
     bool singMode = false;
-    bool exporting = false;
+    bool exporting = false, importing = false, choosingFiles = false, isShutDown = false;
 
     te::LevelMeasurer::Client inputMeterClient, outputMeterClient;
     juce::WeakReference<te::LevelMeasurer> meteredInput, meteredOutput;
 
-    bool wasRecording = false;
-    int ticksUntilStateEmit = -1, ticksUntilSave = -1;
+    int ticksUntilStateEmit = -1, ticksUntilSave = -1, ticksUntilChangeCheck = 0;
+    juce::DynamicObject::Ptr tickObject { new juce::DynamicObject() };
+    juce::var tickPayload { tickObject.get() };
+
+    bool uiReady = false;
+    juce::Array<juce::var> pendingToasts;   // toasts raised before the page asked for its first state
+
+    juce::String lastDeviceSignature, lastDeviceList;
 
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::ThreadPool peakPool { juce::ThreadPoolOptions{}.withNumberOfThreads (2) };
+    juce::ThreadPool peakPool { juce::ThreadPoolOptions{}.withThreadName ("Room 99 peaks").withNumberOfThreads (2) };
+    juce::ThreadPool ioPool   { juce::ThreadPoolOptions{}.withThreadName ("Room 99 import").withNumberOfThreads (1) };
 
     //==============================================================================
     void openSession (const juce::File& folder);
     void createDefaultTracks();
+    void preferLowLatencyDevice();
     void splitInputsToMono();
     void prepareInputs();
-    void armTrack (te::AudioTrack*);
+    void restoreArmedTrack();
+    bool armTrack (te::AudioTrack*);
     bool isArmed (te::AudioTrack&) const;
-    te::InputDeviceInstance* findInputInstance (const juce::String& name) const;
-    void addOriginal (const juce::File&);
+    bool isRecording() const;
+    te::WaveInputDevice* findWaveInput (const juce::String& deviceName) const;
+    te::InputDeviceInstance* findInputInstance (const juce::String& deviceName) const;
+    void finishImport (const juce::Array<juce::File>& sources, const juce::Array<juce::File>& copies);
+    void addOriginal (const juce::File& source, const juce::File& copy);
     void updateMeterClients();
-    void markChanged();
+    void requestState (int ticksFromNow);
+    void flushPendingToasts();
+
+    void audioDeviceChanged();
+    void reconnectPreferredDevice();
+    juce::String deviceSignature() const;
+    void logAudioDevice() const;
 
     juce::var trackToVar (te::AudioTrack&) const;
     juce::var deviceToVar() const;
@@ -82,6 +117,8 @@ private:
 
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void recordingFinished (te::InputDeviceInstance&, te::EditItemID, const juce::ReferenceCountedArray<te::Clip>&) override;
 
+    JUCE_DECLARE_WEAK_REFERENCEABLE (Session)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Session)
 };

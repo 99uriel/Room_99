@@ -75,7 +75,7 @@ State = {
   length: number,                 // segundos de la línea de tiempo (mínimo 60)
   transport: Transport,
   tracks: Track[],                // en orden de arriba a abajo
-  inputs: string[],               // entradas de audio disponibles, ej. "Mixer 1"
+  inputs: string[],               // entradas en español, ej. "Entrada 1", "Entradas 1 + 2"; setInput acepta este nombre o el del dispositivo
   currentInput: string,
   singMode: boolean,
   device: { name, type, sampleRate, bufferSize, latencyMs }

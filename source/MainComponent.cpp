@@ -55,7 +55,9 @@ MainComponent::MainComponent()
 
 MainComponent::~MainComponent()
 {
-    // The browser calls into the session, so it goes first.
+    // Stop the session's timer and background jobs first, so nothing answers or emits to the
+    // page while it goes. The browser calls into the session, so it goes before the session.
+    session->shutdown();
     browser = nullptr;
     session = nullptr;
 }
@@ -74,13 +76,26 @@ bool MainComponent::canQuit()
         return false;
     }
 
+    if (session != nullptr && session->isImporting())
+    {
+        session->toast (juce::String::fromUTF8 ("Espera a que terminen de copiarse las pistas para cerrar."));
+        return false;
+    }
+
     return true;
 }
 
 void MainComponent::emitToUi (const juce::Identifier& eventId, const juce::var& payload)
 {
-    if (browser != nullptr)
-        browser->emitEventIfBrowserIsVisible (eventId, payload);
+    if (browser == nullptr)
+        return;
+
+    // Nobody sees meters or the playhead in a minimised window: skip the 30 Hz tick there.
+    if (eventId == tickEvent)
+        if (auto* peer = getPeer(); peer != nullptr && peer->isMinimised())
+            return;
+
+    browser->emitEventIfBrowserIsVisible (eventId, payload);
 }
 
 //==============================================================================
@@ -175,28 +190,56 @@ MainComponent::Browser::Options MainComponent::createBrowserOptions()
         {
             done (room99::pedals::available (s.getEngine()));
         })
+        // Adding, removing or moving a pedal changes the graph an export may be rendering: wait for it.
         .withNativeFunction ("addPedal", [withTrack, &s] (const Args& a, Completion done)
-        {
-            withTrack (a, done, [&] (te::AudioTrack& t) { auto r = room99::pedals::add (t, argAt (a, 1).toString()); s.save(); return r; });
-        })
-        .withNativeFunction ("setPedalParam", [withTrack] (const Args& a, Completion done)
         {
             withTrack (a, done, [&] (te::AudioTrack& t)
             {
+                if (! s.canChangeStructure())
+                    return room99::pedals::list (t);
+
+                auto r = room99::pedals::add (t, argAt (a, 1).toString());
+                s.save();
+                return r;
+            });
+        })
+        .withNativeFunction ("setPedalParam", [withTrack, &s] (const Args& a, Completion done)
+        {
+            withTrack (a, done, [&] (te::AudioTrack& t)
+            {
+                s.markChanged();
                 return room99::pedals::setParam (t, argAt (a, 1).toString(), argAt (a, 2).toString(), (double) argAt (a, 3));
             });
         })
-        .withNativeFunction ("setPedalEnabled", [withTrack] (const Args& a, Completion done)
+        .withNativeFunction ("setPedalEnabled", [withTrack, &s] (const Args& a, Completion done)
         {
-            withTrack (a, done, [&] (te::AudioTrack& t) { return room99::pedals::setEnabled (t, argAt (a, 1).toString(), (bool) argAt (a, 2)); });
+            withTrack (a, done, [&] (te::AudioTrack& t)
+            {
+                s.markChanged();
+                return room99::pedals::setEnabled (t, argAt (a, 1).toString(), (bool) argAt (a, 2));
+            });
         })
-        .withNativeFunction ("removePedal", [withTrack] (const Args& a, Completion done)
+        .withNativeFunction ("removePedal", [withTrack, &s] (const Args& a, Completion done)
         {
-            withTrack (a, done, [&] (te::AudioTrack& t) { return room99::pedals::remove (t, argAt (a, 1).toString()); });
+            withTrack (a, done, [&] (te::AudioTrack& t)
+            {
+                if (! s.canChangeStructure())
+                    return room99::pedals::list (t);
+
+                s.markChanged();
+                return room99::pedals::remove (t, argAt (a, 1).toString());
+            });
         })
-        .withNativeFunction ("movePedal", [withTrack] (const Args& a, Completion done)
+        .withNativeFunction ("movePedal", [withTrack, &s] (const Args& a, Completion done)
         {
-            withTrack (a, done, [&] (te::AudioTrack& t) { return room99::pedals::move (t, argAt (a, 1).toString(), (int) argAt (a, 2)); });
+            withTrack (a, done, [&] (te::AudioTrack& t)
+            {
+                if (! s.canChangeStructure())
+                    return room99::pedals::list (t);
+
+                s.markChanged();
+                return room99::pedals::move (t, argAt (a, 1).toString(), (int) argAt (a, 2));
+            });
         })
         .withNativeFunction ("openPedalEditor", [withTrack] (const Args& a, Completion done)
         {

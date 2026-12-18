@@ -20,6 +20,7 @@ public:
 private:
     using Browser = juce::WebBrowserComponent;
 
+    const juce::Identifier tickEvent { "tick" };
     juce::File uiFolder;
     std::unique_ptr<Session> session;
     std::unique_ptr<Browser> browser;

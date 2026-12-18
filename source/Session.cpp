@@ -8,6 +8,19 @@ namespace
     const juce::Identifier kindProperty ("room99Kind");
     const juce::String kindOriginal ("original"), kindMine ("mine");
 
+    /** Event and tick property names, made once: building an Identifier looks it up in a global pool. */
+    namespace ids
+    {
+        const juce::Identifier tick ("tick"), state ("state"), toast ("toast"), exportProgress ("exportProgress"),
+                               playing ("playing"), recording ("recording"), position ("position"),
+                               looping ("looping"), loopStart ("loopStart"), loopEnd ("loopEnd"),
+                               inputDb ("inputDb"), outL ("outL"), outR ("outR");
+    }
+
+    constexpr auto sharedWasapiType     = "Windows Audio";
+    constexpr auto lowLatencyWasapiType = "Windows Audio (Low Latency Mode)";
+    constexpr auto lowLatencyProbeKey   = "room99LowLatencyProbe";
+
     using Props = std::initializer_list<std::pair<const char*, juce::var>>;
 
     juce::var makeObject (Props props)
@@ -29,6 +42,29 @@ namespace
     juce::var arg (const juce::var& v, const juce::var& fallback = {})
     {
         return v.isVoid() || v.isUndefined() ? fallback : v;
+    }
+
+    /** The name the UI shows for an input. Windows names channels "Input channel 1" and Tracktion
+        joins pairs as "Input channel 1 + 2"; those become "Entrada 1" / "Entradas 1 + 2". Other
+        names (an ASIO driver's "Mic 1", say) are already the device's own words and stay as they are.
+        It's a pure function of the device name, so the mapping is stable. */
+    juce::String inputDisplayName (const juce::String& deviceName)
+    {
+        for (auto prefix : { "Input channels ", "Input channel ", "Input " })
+        {
+            if (! deviceName.startsWith (prefix))
+                continue;
+
+            auto rest = deviceName.substring ((int) std::strlen (prefix)).trim();
+
+            if (rest.isEmpty() || ! rest.containsOnly ("0123456789 +to"))
+                break;
+
+            const bool several = rest.containsChar ('+') || rest.contains (" to ");
+            return (several ? "Entradas " : "Entrada ") + rest.replace (" to ", " a ");
+        }
+
+        return deviceName;
     }
 
     /** Engine settings (audio device, plugin list) live in room99/.datos/ajustes, not in AppData. */
@@ -55,14 +91,37 @@ namespace
             return std::chrono::milliseconds (30000);
         }
 
-        /** Recordings go next to the session file, in a "grabaciones" folder. */
-        juce::File getDefaultFolderForAudioRecordings (te::Edit& e) override
+        static juce::File recordingsFolder (te::Edit& e)
         {
             if (e.editFileRetriever)
                 if (auto f = e.editFileRetriever(); f != juce::File())
                     return f.getParentDirectory().getChildFile ("grabaciones");
 
             return {};
+        }
+
+        juce::File getDefaultFolderForAudioRecordings (te::Edit& e) override
+        {
+            return recordingsFolder (e);
+        }
+
+        /** Takes go in the session's "grabaciones" folder as "<track> - toma <n>.wav". Without this,
+            Tracktion puts them next to the session file: an Edit with a file ignores the folder above. */
+        juce::File getFileForNewAudioRecording (te::Track& track, const juce::String& extension) override
+        {
+            auto folder = recordingsFolder (track.edit);
+
+            if (folder == juce::File() || ! folder.createDirectory())
+                return {};
+
+            auto base = juce::File::createLegalFileName (track.getName().trim());
+
+            if (base.isEmpty())
+                base = "Pista";
+
+            for (int take = 1;; ++take)
+                if (auto f = folder.getChildFile (base + " - toma " + juce::String (take) + extension); ! f.exists())
+                    return f;
         }
     };
 }
@@ -72,15 +131,23 @@ Session::Session (Emitter e)
     : emit (std::move (e)),
       engine (std::make_unique<Room99Storage>(), room99::pedals::makeUIBehaviour(), std::make_unique<Room99Behaviour>())
 {
-    {
-        auto& adm = engine.getDeviceManager().deviceManager;
-        auto* d = adm.getCurrentAudioDevice();
-        juce::Logger::writeToLog ("Audio: tipo=" + adm.getCurrentAudioDeviceType()
-                                  + " dispositivo=" + (d != nullptr ? d->getName() : juce::String ("ninguno"))
-                                  + " entradas=" + juce::String (engine.getDeviceManager().getNumWaveInDevices()));
-    }
+    auto& dm = engine.getDeviceManager();
 
-    engine.getDeviceManager().addChangeListener (this);
+    preferLowLatencyDevice();
+
+    // Tracktion builds its inputs asynchronously once the device is open. Build them now, so
+    // the session opens with its inputs (and its armed track) already in place.
+    dm.deviceManager.dispatchPendingMessages();
+    dm.dispatchPendingUpdates();
+
+    logAudioDevice();
+    lastDeviceSignature = deviceSignature();
+
+    if (auto* type = dm.deviceManager.getCurrentDeviceTypeObject())
+        lastDeviceList = type->getDeviceNames (false).joinIntoString ("|") + "#" + type->getDeviceNames (true).joinIntoString ("|");
+
+    dm.addChangeListener (this);
+    dm.deviceManager.addChangeListener (this);
 
     openSession (juce::File (ROOM99_SESSIONS_DIR).getChildFile ("Mi primer cover"));
 
@@ -89,21 +156,35 @@ Session::Session (Emitter e)
 
 Session::~Session()
 {
-    stopTimer();
+    shutdown();
+
     engine.getDeviceManager().removeChangeListener (this);
+    engine.getDeviceManager().deviceManager.removeChangeListener (this);
 
     if (auto* m = meteredInput.get())   m->removeClient (inputMeterClient);
     if (auto* m = meteredOutput.get())  m->removeClient (outputMeterClient);
 
-    peakPool.removeAllJobs (true, 2000);
-
     if (edit != nullptr)
     {
-        edit->getTransport().removeChangeListener (this);
+        edit->getTransport().removeListener (this);
         edit->getTransport().stop (false, true);
         save();
         edit = nullptr;
     }
+}
+
+void Session::shutdown()
+{
+    if (isShutDown)
+        return;
+
+    isShutDown = true;
+    stopTimer();
+
+    // Peak jobs check shouldExit() between reads, so they stop at once. A file copy can't be
+    // interrupted, but quitting is refused while an import runs (see canChangeStructure).
+    peakPool.removeAllJobs (true, 4000);
+    ioPool.removeAllJobs (true, 10000);
 }
 
 //==============================================================================
@@ -116,18 +197,45 @@ void Session::openSession (const juce::File& folder)
     auto editFile = sessionFolder.getChildFile ("sesion.tracktionedit");
 
     if (editFile.existsAsFile())
+    {
         edit = te::loadEditFromFile (engine, editFile);
-    else
+
+        if (edit == nullptr)
+        {
+            // Unreadable: keep it aside untouched (it may be recoverable) and start a new one.
+            auto damaged = editFile.getSiblingFile ("sesion (danada " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S")
+                                                    + ").tracktionedit");
+            editFile.moveFileTo (damaged);
+            juce::Logger::writeToLog ("Session file unreadable, moved to " + damaged.getFullPathName());
+            toast (text ("No se pudo leer la sesión; quedó guardada aparte como ") + damaged.getFileName()
+                     + text (". Empezamos una nueva."), true);
+        }
+    }
+
+    const bool isNew = edit == nullptr;
+
+    if (isNew)
         edit = te::createEmptyEdit (engine, editFile);
 
     edit->playInStopEnabled = true;
-    edit->getTransport().addChangeListener (this);
+    edit->getTransport().addListener (this);
 
-    if (! editFile.existsAsFile())
+    if (isNew)
         createDefaultTracks();
 
     splitInputsToMono();
     prepareInputs();
+
+    for (auto t : te::getAudioTracks (*edit))
+    {
+        if (isArmed (*t))
+        {
+            armedTrackId = t->itemID;
+            break;
+        }
+    }
+
+    restoreArmedTrack();
     save();
 }
 
@@ -145,6 +253,99 @@ void Session::createDefaultTracks()
     }
 }
 
+/** With no device chosen yet, Windows opens the default device in shared mode with 10 ms
+    buffers. If the same device can do WASAPI's low-latency shared mode (IAudioClient3) with
+    smaller buffers, use that instead: it still shares the device with other apps. Tried once per
+    pair of devices; the result is saved by Tracktion as a normal choice, so the audio settings
+    window can always change it and that choice wins from then on. */
+void Session::preferLowLatencyDevice()
+{
+    auto& adm = engine.getDeviceManager().deviceManager;
+    auto* current = adm.getCurrentAudioDevice();
+
+    if (current == nullptr || adm.createStateXml() != nullptr || current->getTypeName() != sharedWasapiType)
+        return;
+
+    juce::AudioIODeviceType* type = nullptr;
+
+    for (auto* t : adm.getAvailableDeviceTypes())
+        if (t->getTypeName() == lowLatencyWasapiType)
+            type = t;
+
+    if (type == nullptr)
+        return;
+
+    const auto setup = adm.getAudioDeviceSetup();
+    auto& props = engine.getPropertyStorage().getPropertiesFile();
+    const auto devices = setup.outputDeviceName + "|" + setup.inputDeviceName;
+
+    if (props.getValue (lowLatencyProbeKey) == devices)
+        return;
+
+    props.setValue (lowLatencyProbeKey, devices);
+
+    if ((setup.outputDeviceName.isNotEmpty() && ! type->getDeviceNames (false).contains (setup.outputDeviceName))
+         || (setup.inputDeviceName.isNotEmpty() && ! type->getDeviceNames (true).contains (setup.inputDeviceName)))
+        return;
+
+    juce::Array<int> sizes;
+
+    {
+        // Creating the device only asks the driver what it can do; nothing is opened.
+        std::unique_ptr<juce::AudioIODevice> probe (type->createDevice (setup.outputDeviceName, setup.inputDeviceName));
+
+        if (probe != nullptr)
+            sizes = probe->getAvailableBufferSizes();
+    }
+
+    const auto rate = current->getCurrentSampleRate();
+    const auto currentSize = current->getCurrentBufferSizeSamples();
+    juce::Logger::writeToLog ("Audio: low latency mode buffer sizes: "
+                              + (sizes.isEmpty() ? juce::String ("none") : juce::String (sizes.getFirst()) + ".." + juce::String (sizes.getLast()))
+                              + " (now " + juce::String (currentSize) + ")");
+
+    // The smallest size of at least ~5 ms: smaller ones save little and risk clicks with pedals.
+    const auto target = juce::roundToInt (rate * 0.005);
+    int chosen = 0;
+
+    for (auto size : sizes)
+    {
+        if (size >= target)
+        {
+            chosen = size;
+            break;
+        }
+    }
+
+    if (chosen <= 0 || chosen >= currentSize)
+        return;
+
+    const auto makeSetupXml = [&] (const juce::String& typeName, int bufferSize)
+    {
+        juce::XmlElement xml ("DEVICESETUP");
+        xml.setAttribute ("deviceType", typeName);
+        xml.setAttribute ("audioOutputDeviceName", setup.outputDeviceName);
+        xml.setAttribute ("audioInputDeviceName", setup.inputDeviceName);
+        xml.setAttribute ("audioDeviceRate", rate);
+        xml.setAttribute ("audioDeviceBufferSize", bufferSize);
+        return xml;
+    };
+
+    const auto numChannels = te::DeviceManager::defaultNumChannelsToOpen;
+    const auto previous = makeSetupXml (sharedWasapiType, currentSize);
+    const auto lowLatency = makeSetupXml (lowLatencyWasapiType, chosen);
+
+    adm.closeAudioDevice();
+    auto error = adm.initialise (numChannels, numChannels, &lowLatency, false);
+
+    if (error.isNotEmpty() || adm.getCurrentAudioDevice() == nullptr)
+    {
+        juce::Logger::writeToLog ("Audio: low latency mode failed (" + error + "), back to shared mode");
+        adm.closeAudioDevice();
+        adm.initialise (numChannels, numChannels, &previous, true);
+    }
+}
+
 /** A USB mixer shows up as one stereo input; split it so each channel (mic, guitar, piano)
     can be recorded on its own as a mono track. */
 void Session::splitInputsToMono()
@@ -157,10 +358,8 @@ void Session::splitInputsToMono()
             if (w->getDeviceType() == te::InputDevice::waveDevice && w->getChannels().getNumChannels() == 2)
                 stereo.add (w);
 
-    JUCE_BEGIN_IGNORE_DEPRECATION_WARNINGS
     for (auto w : stereo)
-        w->setStereoPair (false);
-    JUCE_END_IGNORE_DEPRECATION_WARNINGS
+        dm.setDeviceNumChannels (*w, 1);
 }
 
 void Session::prepareInputs()
@@ -168,6 +367,7 @@ void Session::prepareInputs()
     auto& dm = engine.getDeviceManager();
     juce::StringArray names;
 
+    // Both calls do nothing unless the value changes (a change restarts the transport).
     for (int i = 0; i < dm.getNumWaveInDevices(); ++i)
     {
         if (auto w = dm.getWaveInDevice (i); w != nullptr && w->getDeviceType() == te::InputDevice::waveDevice)
@@ -183,11 +383,26 @@ void Session::prepareInputs()
         currentInput = names.isEmpty() ? juce::String() : names[0];
 
     edit->getTransport().ensureContextAllocated();
+}
 
-    // Keep the armed track (if any) listening to the current input.
-    for (auto t : te::getAudioTracks (*edit))
-        if (isArmed (*t))
-            return armTrack (t);
+/** Keeps the track the user armed listening to the current input, e.g. after the devices
+    were rebuilt. Without an input it waits: the track is re-armed when one comes back. */
+void Session::restoreArmedTrack()
+{
+    if (isRecording())
+        return;
+
+    auto t = te::findAudioTrackForID (*edit, armedTrackId);
+
+    if (t == nullptr)
+    {
+        armedTrackId = {};
+        return;
+    }
+
+    if (auto inst = findInputInstance (currentInput))
+        if (! (te::isOnTargetTrack (*inst, *t, 0) && inst->isRecordingEnabled (t->itemID)))
+            armTrack (t);
 }
 
 //==============================================================================
@@ -199,11 +414,23 @@ te::AudioTrack* Session::findTrack (const juce::String& trackId) const
     return te::findAudioTrackForID (*edit, te::EditItemID::fromString (trackId));
 }
 
-te::InputDeviceInstance* Session::findInputInstance (const juce::String& name) const
+te::WaveInputDevice* Session::findWaveInput (const juce::String& deviceName) const
+{
+    auto& dm = engine.getDeviceManager();
+
+    for (int i = 0; i < dm.getNumWaveInDevices(); ++i)
+        if (auto w = dm.getWaveInDevice (i); w != nullptr && w->getDeviceType() == te::InputDevice::waveDevice
+                                              && w->getName() == deviceName)
+            return w;
+
+    return nullptr;
+}
+
+te::InputDeviceInstance* Session::findInputInstance (const juce::String& deviceName) const
 {
     for (auto inst : edit->getAllInputDevices())
         if (inst->getInputDevice().getDeviceType() == te::InputDevice::waveDevice
-             && inst->getInputDevice().getName() == name)
+             && inst->getInputDevice().getName() == deviceName)
             return inst;
 
     return nullptr;
@@ -212,44 +439,63 @@ te::InputDeviceInstance* Session::findInputInstance (const juce::String& name) c
 bool Session::isArmed (te::AudioTrack& t) const
 {
     for (auto inst : edit->getAllInputDevices())
-        if (te::isOnTargetTrack (*inst, t, 0))
-            if (inst->isRecordingEnabled (t.itemID))
-                return true;
+        if (inst->getInputDevice().getDeviceType() == te::InputDevice::waveDevice
+             && te::isOnTargetTrack (*inst, t, 0) && inst->isRecordingEnabled (t.itemID))
+            return true;
 
     return false;
 }
 
-/** Recording is one source at a time: arming a track disarms the rest and
-    routes the current input to it. nullptr just disarms everything. */
-void Session::armTrack (te::AudioTrack* target)
+bool Session::isRecording() const
 {
+    return edit != nullptr && edit->getTransport().isRecording();
+}
+
+/** Recording is one source at a time: arming a track routes the current input to it and only to
+    it, and clears every other input assignment. nullptr just disarms everything. Not undoable:
+    it's a recording setting, not an edit. Callers make sure nothing is recording. */
+bool Session::armTrack (te::AudioTrack* target)
+{
+    jassert (! isRecording());
     edit->getTransport().ensureContextAllocated();
 
+    auto chosen = target != nullptr ? findInputInstance (currentInput) : nullptr;
+
     for (auto inst : edit->getAllInputDevices())
+    {
+        if (inst->getInputDevice().getDeviceType() != te::InputDevice::waveDevice)
+            continue;
+
         for (auto id : inst->getTargets())
-            inst->setRecordingEnabled (id, false);
+            if (inst != chosen || id != target->itemID)
+                (void) inst->removeTarget (id, nullptr);
+    }
 
-    if (target == nullptr)
-        return;
+    bool armed = false;
 
-    auto inst = findInputInstance (currentInput);
-
-    if (inst == nullptr)
+    if (target != nullptr && chosen == nullptr)
     {
         toast (text ("No hay ninguna entrada de audio. Revisa la configuración de audio."), true);
-        return;
     }
-
-    auto result = inst->setTarget (target->itemID, true, &edit->getUndoManager(), 0);
-
-    if (! result)
+    else if (target != nullptr)
     {
-        toast ("No se pudo armar la pista: " + result.error(), true);
-        return;
+        armed = true;
+
+        if (! te::isOnTargetTrack (*chosen, *target, 0))
+        {
+            if (auto result = chosen->setTarget (target->itemID, true, nullptr, 0); ! result)
+            {
+                toast ("No se pudo armar la pista: " + result.error(), true);
+                armed = false;
+            }
+        }
+
+        if (armed)
+            chosen->setRecordingEnabled (target->itemID, true);
     }
 
-    inst->setRecordingEnabled (target->itemID, true);
     edit->restartPlayback();
+    return armed;
 }
 
 //==============================================================================
@@ -293,6 +539,9 @@ juce::var Session::trackToVar (te::AudioTrack& t) const
                          { "clips",  clips } });
 }
 
+/** latencyMs is the round trip the driver reports: input plus output latency, buffers included.
+    It's also what Tracktion shifts each take back by (plus the latency of the pedals), so takes
+    line up with the song. */
 juce::var Session::deviceToVar() const
 {
     auto& adm = engine.getDeviceManager().deviceManager;
@@ -319,13 +568,25 @@ juce::Array<juce::var> Session::inputNames() const
 
     for (int i = 0; i < dm.getNumWaveInDevices(); ++i)
         if (auto w = dm.getWaveInDevice (i); w != nullptr && w->getDeviceType() == te::InputDevice::waveDevice)
-            names.add (w->getName());
+            names.add (inputDisplayName (w->getName()));
 
     return names;
 }
 
 juce::var Session::getState()
 {
+    if (! uiReady)
+    {
+        // The page is up: deliver what happened before it could listen, after this answer.
+        uiReady = true;
+
+        juce::MessageManager::callAsync ([weak = juce::WeakReference<Session> (this)]
+        {
+            if (auto* s = weak.get())
+                s->flushPendingToasts();
+        });
+    }
+
     juce::Array<juce::var> tracks;
 
     for (auto t : te::getAudioTracks (*edit))
@@ -337,7 +598,7 @@ juce::var Session::getState()
                          { "transport",    getTransport() },
                          { "tracks",       tracks },
                          { "inputs",       inputNames() },
-                         { "currentInput", currentInput },
+                         { "currentInput", currentInput.isEmpty() ? juce::String() : inputDisplayName (currentInput) },
                          { "singMode",     singMode },
                          { "device",       deviceToVar() } });
 }
@@ -371,15 +632,18 @@ juce::var Session::transport (const juce::String& action, const juce::var& a, co
         {
             tc.stop (false, false);
         }
+        else if (engine.getDeviceManager().deviceManager.getCurrentAudioDevice() == nullptr)
+        {
+            toast (text ("No hay dispositivo de audio: conecta tu mezcladora o revisa la configuración de audio."), true);
+        }
         else
         {
-            bool anyArmed = false;
+            auto armed = te::findAudioTrackForID (*edit, armedTrackId);
 
-            for (auto t : te::getAudioTracks (*edit))
-                anyArmed = anyArmed || isArmed (*t);
-
-            if (anyArmed)
+            if (armed != nullptr && isArmed (*armed))
                 tc.record (false);
+            else if (armed != nullptr)
+                toast (text ("La pista armada no tiene entrada de audio. Revisa la configuración de audio."), true);
             else
                 toast (text ("Arma una pista con el botón rojo antes de grabar."));
         }
@@ -435,9 +699,23 @@ juce::var Session::setTrack (const juce::String& trackId, const juce::String& pr
     }
     else if (prop == "arm")
     {
+        if (isRecording())
+        {
+            toast (text ("Termina de grabar antes de cambiar la pista armada."));
+        }
+        else if ((bool) value)
+        {
+            if (armTrack (t))
+                armedTrackId = t->itemID;
+        }
+        else
+        {
+            armTrack (nullptr);
+            armedTrackId = {};
+        }
+
         // Arming one track disarms the others, so the UI gets the whole state.
-        armTrack ((bool) value ? t : nullptr);
-        ticksUntilStateEmit = 0;
+        requestState (0);
     }
     else if (prop == "name")
     {
@@ -451,29 +729,36 @@ juce::var Session::setTrack (const juce::String& trackId, const juce::String& pr
 
 juce::var Session::addTrack (const juce::String& name)
 {
-    auto all = te::getAudioTracks (*edit);
-    auto t = edit->insertNewAudioTrack (te::TrackInsertPoint (nullptr, all.getLast()), nullptr);
-
-    if (t != nullptr)
+    if (canChangeStructure())
     {
-        t->setName (name.isNotEmpty() ? name : juce::String ("Pista nueva"));
-        t->state.setProperty (kindProperty, kindMine, nullptr);
+        auto all = te::getAudioTracks (*edit);
+        auto t = edit->insertNewAudioTrack (te::TrackInsertPoint (nullptr, all.getLast()), nullptr);
+
+        if (t != nullptr)
+        {
+            t->setName (name.isNotEmpty() ? name : juce::String ("Pista nueva"));
+            t->state.setProperty (kindProperty, kindMine, nullptr);
+        }
+
+        markChanged();
     }
 
-    markChanged();
     return getState();
 }
 
 juce::var Session::removeTrack (const juce::String& trackId)
 {
-    if (auto t = findTrack (trackId))
+    if (auto t = findTrack (trackId); t != nullptr && canChangeStructure())
     {
-        if (edit->getTransport().isRecording() && isArmed (*t))
+        if (isRecording() && isArmed (*t))
         {
             toast ("No se puede borrar la pista mientras graba.", true);
         }
         else
         {
+            if (t->itemID == armedTrackId)
+                armedTrackId = {};
+
             edit->deleteTrack (t);
             markChanged();
         }
@@ -484,17 +769,26 @@ juce::var Session::removeTrack (const juce::String& trackId)
 
 juce::var Session::setInput (const juce::String& inputName)
 {
-    if (inputNames().contains (inputName))
+    if (isRecording())
     {
-        currentInput = inputName;
+        toast (text ("Termina de grabar antes de cambiar la entrada."));
+        return getState();
+    }
 
-        for (auto t : te::getAudioTracks (*edit))
+    auto& dm = engine.getDeviceManager();
+
+    for (int i = 0; i < dm.getNumWaveInDevices(); ++i)
+    {
+        if (auto w = dm.getWaveInDevice (i); w != nullptr && w->getDeviceType() == te::InputDevice::waveDevice
+                                              && (inputDisplayName (w->getName()) == inputName || w->getName() == inputName))
         {
-            if (isArmed (*t))
-            {
+            currentInput = w->getName();
+
+            if (auto t = te::findAudioTrackForID (*edit, armedTrackId))
                 armTrack (t);
-                break;
-            }
+
+            markChanged();
+            break;
         }
     }
 
@@ -505,14 +799,47 @@ juce::var Session::setInput (const juce::String& inputName)
     while the track is armed. Off = silent, for monitoring through the mixer. */
 juce::var Session::setSingMode (bool on)
 {
+    // Changing the monitoring restarts the transport, which would cut a take short.
+    if (isRecording())
+    {
+        toast (text ("Termina de grabar antes de cambiar el modo cantar."));
+        return getState();
+    }
+
     singMode = on;
     prepareInputs();
+    restoreArmedTrack();
     return getState();
 }
 
 //==============================================================================
+bool Session::canChangeStructure()
+{
+    if (exporting)
+    {
+        toast (text ("Espera a que termine la exportación."));
+        return false;
+    }
+
+    if (importing)
+    {
+        toast (text ("Espera a que terminen de copiarse las pistas."));
+        return false;
+    }
+
+    return true;
+}
+
 void Session::importOriginals (std::function<void (juce::var)> done)
 {
+    // One file chooser at a time; a second call just gets the state back.
+    if (choosingFiles || ! canChangeStructure())
+    {
+        done (getState());
+        return;
+    }
+
+    choosingFiles = true;
     chooser = std::make_unique<juce::FileChooser> (text ("Elige las pistas de la canción original"),
                                                    juce::File::getSpecialLocation (juce::File::userMusicDirectory),
                                                    engine.getAudioFileFormatManager().readFormatManager.getWildcardForAllFormats());
@@ -521,29 +848,63 @@ void Session::importOriginals (std::function<void (juce::var)> done)
                | juce::FileBrowserComponent::canSelectFiles
                | juce::FileBrowserComponent::canSelectMultipleItems;
 
+    // The chooser is owned by this Session, so its callback can't outlive it.
     chooser->launchAsync (flags, [this, done] (const juce::FileChooser& fc)
     {
-        for (auto& f : fc.getResults())
-            addOriginal (f);
+        choosingFiles = false;
+        auto files = fc.getResults();
 
-        save();
-        done (getState());
+        if (files.isEmpty() || ! canChangeStructure())
+        {
+            done (getState());
+            return;
+        }
+
+        // Copy into the session (so it keeps working if the originals move) off the message
+        // thread: stems are big, and playback and the UI must keep going meanwhile.
+        importing = true;
+        auto folder = sessionFolder.getChildFile ("originales");
+
+        ioPool.addJob ([files, folder, done, weak = juce::WeakReference<Session> (this)]
+        {
+            juce::Array<juce::File> copies;
+
+            for (auto& source : files)
+            {
+                auto dest = folder.getNonexistentChildFile (source.getFileNameWithoutExtension(), source.getFileExtension(), false);
+                copies.add (source.copyFileTo (dest) ? dest : source);
+            }
+
+            juce::MessageManager::callAsync ([files, copies, done, weak]
+            {
+                if (auto* s = weak.get())
+                {
+                    s->importing = false;
+                    s->finishImport (files, copies);
+                    done (s->getState());
+                }
+            });
+        });
     });
 }
 
-void Session::addOriginal (const juce::File& source)
+void Session::finishImport (const juce::Array<juce::File>& sources, const juce::Array<juce::File>& copies)
 {
-    // Copy into the session so it keeps working if the original files move.
-    auto dest = sessionFolder.getChildFile ("originales")
-                             .getNonexistentChildFile (source.getFileNameWithoutExtension(), source.getFileExtension(), false);
+    for (int i = 0; i < sources.size(); ++i)
+        addOriginal (sources.getReference (i), copies[i]);
 
-    if (! source.copyFileTo (dest))
-        dest = source;
+    save();
+}
 
-    te::AudioFile audioFile (engine, dest);
+void Session::addOriginal (const juce::File& source, const juce::File& file)
+{
+    te::AudioFile audioFile (engine, file);
 
     if (! audioFile.isValid())
     {
+        if (file != source)
+            file.deleteFile();
+
         toast ("No pude abrir " + source.getFileName(), true);
         return;
     }
@@ -556,16 +917,17 @@ void Session::addOriginal (const juce::File& source)
 
     t->setName (source.getFileNameWithoutExtension());
     t->state.setProperty (kindProperty, kindOriginal, nullptr);
-    t->insertWaveClip (t->getName(), dest,
+    t->insertWaveClip (t->getName(), file,
                        { { {}, te::TimeDuration::fromSeconds (audioFile.getLength()) }, {} },
                        false);
 }
 
 void Session::getPeaks (const juce::String& clipId, int numPoints, std::function<void (juce::var)> done)
 {
-    auto clip = dynamic_cast<te::WaveAudioClip*> (te::findClipForID (*edit, te::EditItemID::fromString (clipId)));
+    auto clip = edit != nullptr ? dynamic_cast<te::WaveAudioClip*> (te::findClipForID (*edit, te::EditItemID::fromString (clipId)))
+                                : nullptr;
 
-    if (clip == nullptr)
+    if (clip == nullptr || isShutDown)
     {
         done (juce::Array<juce::var>());
         return;
@@ -578,33 +940,47 @@ void Session::getPeaks (const juce::String& clipId, int numPoints, std::function
     auto points = juce::jlimit (8, 6000, numPoints);
     auto& formats = engine.getAudioFileFormatManager().readFormatManager;
 
-    peakPool.addJob ([file, offset, length, points, &formats, done]
+    // The answer goes back through the message thread, and only if the Session is still there:
+    // the completion talks to the browser, which goes away first when quitting.
+    peakPool.addJob ([file, offset, length, points, &formats, done, weak = juce::WeakReference<Session> (this)]
     {
+        auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
         juce::Array<juce::var> peaks;
         std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
 
         if (reader != nullptr && reader->sampleRate > 0)
         {
-            auto start = (juce::int64) (offset * reader->sampleRate);
+            auto start = std::max ((juce::int64) 0, (juce::int64) (offset * reader->sampleRate));
             auto total = std::min ((juce::int64) (length * reader->sampleRate), reader->lengthInSamples - start);
             auto perPoint = std::max ((juce::int64) 1, total / points);
             auto numChannels = juce::jmin (2, (int) reader->numChannels);
+            peaks.ensureStorageAllocated (points);
 
             for (int i = 0; i < points; ++i)
             {
-                juce::Range<float> ranges[2];
-                reader->readMaxLevels (start + i * perPoint, perPoint, ranges, numChannels);
+                if (job != nullptr && job->shouldExit())
+                    return;
 
                 float peak = 0.0f;
 
-                for (int ch = 0; ch < numChannels; ++ch)
-                    peak = juce::jmax (peak, ranges[ch].getEnd(), -ranges[ch].getStart());
+                if (total > 0)
+                {
+                    juce::Range<float> ranges[2];
+                    reader->readMaxLevels (start + i * perPoint, perPoint, ranges, numChannels);
+
+                    for (int ch = 0; ch < numChannels; ++ch)
+                        peak = juce::jmax (peak, ranges[ch].getEnd(), -ranges[ch].getStart());
+                }
 
                 peaks.add (juce::jlimit (0.0f, 1.0f, peak));
             }
         }
 
-        done (peaks);
+        juce::MessageManager::callAsync ([peaks, done, weak]
+        {
+            if (weak != nullptr)
+                done (peaks);
+        });
     });
 }
 
@@ -630,36 +1006,67 @@ void Session::exportWav (std::function<void (juce::var)> done)
         return;
     }
 
+    if (importing)
+    {
+        done (makeObject ({ { "error", text ("Espera a que terminen de copiarse las pistas.") } }));
+        return;
+    }
+
     tc.stop (false, false);
     save();
 
-    // The export renders on another thread that uses the Edit, so quitting waits for it (see isExporting).
+    // The export renders on another thread that uses the Edit, so quitting (and changing the
+    // Edit's tracks) waits for it: see isExporting and canChangeStructure.
     exporting = true;
+    auto weak = juce::WeakReference<Session> (this);
 
     room99::exporter::exportWav (*edit, sessionFolder.getFileName(),
-                                 [this] (double progress)
+                                 [weak] (double progress)
                                  {
-                                     auto* o = new juce::DynamicObject();
-                                     o->setProperty ("progress", progress);
-                                     emit ("exportProgress", juce::var (o));
+                                     if (auto* s = weak.get())
+                                         s->emit (ids::exportProgress, makeObject ({ { "progress", progress } }));
                                  },
-                                 [this, done = std::move (done)] (juce::var result)
+                                 [weak, done = std::move (done)] (juce::var result)
                                  {
-                                     exporting = false;
-                                     done (result);
+                                     // Without the Session, the page that asked is gone too.
+                                     if (auto* s = weak.get())
+                                     {
+                                         s->exporting = false;
+                                         done (result);
+                                     }
                                  });
 }
 
 //==============================================================================
 void Session::toast (const juce::String& message, bool isError)
 {
-    emit ("toast", makeObject ({ { "message", message }, { "kind", isError ? "error" : "info" } }));
+    auto payload = makeObject ({ { "message", message }, { "kind", isError ? "error" : "info" } });
+
+    if (uiReady)
+        emit (ids::toast, payload);
+    else
+        pendingToasts.add (payload);
+}
+
+void Session::flushPendingToasts()
+{
+    for (auto& t : pendingToasts)
+        emit (ids::toast, t);
+
+    pendingToasts.clear();
 }
 
 void Session::save()
 {
-    if (edit != nullptr)
-        te::EditFileOperations (*edit).save (false, true, false);
+    if (edit == nullptr)
+        return;
+
+    te::EditFileOperations (*edit).save (false, true, false, [weak = juce::WeakReference<Session> (this)] (bool ok)
+    {
+        if (! ok)
+            if (auto* s = weak.get())
+                s->toast (text ("No se pudo guardar la sesión. ¿Hay espacio en el disco?"), true);
+    });
 }
 
 void Session::markChanged()
@@ -667,12 +1074,17 @@ void Session::markChanged()
     ticksUntilSave = 60; // save about 2 s after the last change
 }
 
+void Session::requestState (int ticksFromNow)
+{
+    ticksUntilStateEmit = ticksUntilStateEmit < 0 ? ticksFromNow : std::min (ticksUntilStateEmit, ticksFromNow);
+}
+
 void Session::updateMeterClients()
 {
     te::LevelMeasurer* input = nullptr;
 
-    if (auto inst = findInputInstance (currentInput))
-        input = &inst->getInputDevice().levelMeasurer;
+    if (auto w = findWaveInput (currentInput))
+        input = &w->levelMeasurer;
 
     if (input != meteredInput.get())
     {
@@ -702,8 +1114,13 @@ void Session::updateMeterClients()
     }
 }
 
+/** 30 times a second: the tick (reusing one object, no state building), a pending "state",
+    and the autosave. */
 void Session::timerCallback()
 {
+    if (edit == nullptr)
+        return;
+
     updateMeterClients();
 
     float inputDb = -100.0f;
@@ -714,43 +1131,192 @@ void Session::timerCallback()
     auto outL = outputMeterClient.getAndClearAudioLevel (0).dB;
     auto outR = outputMeterClient.getNumChannelsUsed() > 1 ? outputMeterClient.getAndClearAudioLevel (1).dB : outL;
 
-    auto tick = getTransport();
+    auto& tc = edit->getTransport();
+    const bool playing = tc.isPlaying();
+    auto position = tc.getPosition();
 
-    if (auto* o = tick.getDynamicObject())
-    {
-        o->setProperty ("inputDb", inputDb);
-        o->setProperty ("outL", outL);
-        o->setProperty ("outR", outR);
-    }
+    // While playing, read the playhead itself: the transport only copies it 50 times a second,
+    // which would make the 30 Hz position stutter.
+    if (playing)
+        if (auto ctx = tc.getCurrentPlaybackContext())
+            position = ctx->getPosition();
 
-    emit ("tick", tick);
+    const auto loop = tc.getLoopRange();
+
+    tickObject->setProperty (ids::playing,   playing);
+    tickObject->setProperty (ids::recording, tc.isRecording());
+    tickObject->setProperty (ids::position,  position.inSeconds());
+    tickObject->setProperty (ids::looping,   (bool) tc.looping.get());
+    tickObject->setProperty (ids::loopStart, loop.getStart().inSeconds());
+    tickObject->setProperty (ids::loopEnd,   loop.getEnd().inSeconds());
+    tickObject->setProperty (ids::inputDb,   inputDb);
+    tickObject->setProperty (ids::outL,      outL);
+    tickObject->setProperty (ids::outR,      outR);
+
+    emit (ids::tick, tickPayload);
 
     if (ticksUntilStateEmit >= 0 && ticksUntilStateEmit-- == 0)
-        emit ("state", getState());
+        emit (ids::state, getState());
 
-    if (ticksUntilSave >= 0 && ticksUntilSave-- == 0 && ! edit->getTransport().isRecording())
+    // Changes that don't come through markChanged (a pedal's own window, say) mark the Edit.
+    if (--ticksUntilChangeCheck <= 0)
+    {
+        ticksUntilChangeCheck = 90;
+
+        if (ticksUntilSave < 0 && edit->hasChangedSinceSaved())
+            ticksUntilSave = 0;
+    }
+
+    // Never while recording (the take isn't in the Edit yet) or exporting; a save that comes
+    // due then just waits.
+    if (ticksUntilSave > 0)
+        --ticksUntilSave;
+    else if (ticksUntilSave == 0 && ! tc.isRecording() && ! exporting)
+    {
+        ticksUntilSave = -1;
         save();
+    }
+}
+
+//==============================================================================
+juce::String Session::deviceSignature() const
+{
+    auto& adm = engine.getDeviceManager().deviceManager;
+
+    if (auto* d = adm.getCurrentAudioDevice())
+        return d->getTypeName() + "|" + d->getName() + "|" + juce::String (d->getCurrentSampleRate())
+                 + "|" + juce::String (d->getCurrentBufferSizeSamples());
+
+    return {};
+}
+
+void Session::logAudioDevice() const
+{
+    auto& adm = engine.getDeviceManager().deviceManager;
+    auto* d = adm.getCurrentAudioDevice();
+    juce::String line ("Audio: tipo=" + adm.getCurrentAudioDeviceType()
+                       + " dispositivo=" + (d != nullptr ? d->getName() : juce::String ("ninguno")));
+
+    if (d != nullptr)
+    {
+        const auto sr = d->getCurrentSampleRate();
+        const auto ms = [sr] (int samples) { return juce::String (sr > 0 ? 1000.0 * samples / sr : 0.0, 1); };
+
+        line << " frecuencia=" << sr << " bufer=" << d->getCurrentBufferSizeSamples()
+             << " latencia entrada=" << ms (d->getInputLatencyInSamples())
+             << " ms salida=" << ms (d->getOutputLatencyInSamples()) << " ms";
+    }
+
+    line << " entradas=" << engine.getDeviceManager().getNumWaveInDevices();
+    juce::Logger::writeToLog (line);
+}
+
+/** The juce::AudioDeviceManager changed: a device was opened, closed, unplugged or plugged in. */
+void Session::audioDeviceChanged()
+{
+    const auto signature = deviceSignature();
+
+    if (signature != lastDeviceSignature)
+    {
+        const bool hadDevice = lastDeviceSignature.isNotEmpty();
+        lastDeviceSignature = signature;
+
+        // Tracktion is about to rebuild its inputs, and that throws away a take in progress:
+        // stop it first, which keeps it.
+        if (isRecording())
+            edit->getTransport().stop (false, false);
+
+        logAudioDevice();
+
+        auto* d = engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
+
+        if (d == nullptr)
+            toast (text ("Se desconectó el dispositivo de audio. Conéctalo de nuevo o elige otro en la configuración de audio."), true);
+        else if (! hadDevice)
+            toast (text ("Audio listo: ") + d->getName());
+
+        requestState (3);
+    }
+
+    reconnectPreferredDevice();
+}
+
+/** If the device the user chose (say, the USB mixer) was unplugged, JUCE falls back to another
+    one. When the chosen one is plugged in again, go back to it. Only tried when the list of
+    devices changes, so a device that refuses to open isn't retried in a loop. */
+void Session::reconnectPreferredDevice()
+{
+    auto& adm = engine.getDeviceManager().deviceManager;
+    auto xml = adm.createStateXml();
+
+    if (xml == nullptr)
+        return;
+
+    const auto typeName = xml->getStringAttribute ("deviceType");
+    juce::AudioIODeviceType* type = nullptr;
+
+    for (auto* t : adm.getAvailableDeviceTypes())
+        if (t->getTypeName() == typeName)
+            type = t;
+
+    if (type == nullptr)
+        return;
+
+    const auto outputs = type->getDeviceNames (false), inputs = type->getDeviceNames (true);
+    const auto list = outputs.joinIntoString ("|") + "#" + inputs.joinIntoString ("|");
+
+    if (list == lastDeviceList)
+        return;
+
+    lastDeviceList = list;
+
+    const auto out = xml->getStringAttribute ("audioOutputDeviceName");
+    const auto in  = xml->getStringAttribute ("audioInputDeviceName");
+    const auto setup = adm.getAudioDeviceSetup();
+
+    const bool usingIt = adm.getCurrentAudioDevice() != nullptr && adm.getCurrentAudioDeviceType() == typeName
+                          && setup.outputDeviceName == out && setup.inputDeviceName == in;
+    const bool available = (out.isEmpty() || outputs.contains (out)) && (in.isEmpty() || inputs.contains (in));
+
+    if (usingIt || ! available || (out.isEmpty() && in.isEmpty()))
+        return;
+
+    juce::Logger::writeToLog ("Audio: the chosen device is back, reopening it");
+
+    if (isRecording())
+        edit->getTransport().stop (false, false);
+
+    const auto numChannels = te::DeviceManager::defaultNumChannelsToOpen;
+    adm.closeAudioDevice();
+    adm.initialise (numChannels, numChannels, xml.get(), true);
 }
 
 void Session::changeListenerCallback (juce::ChangeBroadcaster* source)
 {
-    if (source == &engine.getDeviceManager())
+    if (edit == nullptr || isShutDown)
+        return;
+
+    auto& dm = engine.getDeviceManager();
+
+    if (source == &dm.deviceManager)
     {
+        audioDeviceChanged();
+    }
+    else if (source == &dm)
+    {
+        // Tracktion rebuilt its wave devices (new device, channels split, ...).
         splitInputsToMono();
         prepareInputs();
-        ticksUntilStateEmit = 3;
+        restoreArmedTrack();
+        requestState (3);
     }
-    else if (edit != nullptr && source == &edit->getTransport())
-    {
-        const bool recording = edit->getTransport().isRecording();
+}
 
-        if (wasRecording && ! recording)
-        {
-            // The new clips are added as the recording stops; give them a moment.
-            ticksUntilStateEmit = 10;
-            ticksUntilSave = 15;
-        }
+/** Called once the take's file is closed and its clip is in the Edit. */
+void Session::recordingFinished (te::InputDeviceInstance&, te::EditItemID, const juce::ReferenceCountedArray<te::Clip>& clips)
+{
+    requestState (0);
 
-        wasRecording = recording;
-    }
+    if (! clips.isEmpty())
+        ticksUntilSave = 0;
 }
