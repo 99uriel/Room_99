@@ -1,0 +1,42 @@
+/* Detector de tonalidad: chip de la barra superior + consola desplegable (ui/key.js). */
+.acc{font-style:normal;font-family:"Segoe UI Symbol","Segoe UI",sans-serif;font-weight:400;font-size:.92em;margin-left:.02em}
+
+.keychip{flex:none;gap:9px;color:var(--tx)}
+.keychip .knote{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:var(--ochre);color:var(--heath);font:400 12px/1 "Segoe UI Symbol",sans-serif}
+.keychip .kk{font:400 14px var(--cooper);color:var(--cream)}
+.keychip .ke{font-size:11.5px;color:var(--ochre)}
+.keychip .kst{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ochre)}
+.keychip.busy{background:linear-gradient(90deg,#3a2614 var(--p,0%),#16110e var(--p,0%));border-color:#6b4320}
+.keychip.busy b{font-weight:400;color:var(--ochre)}
+
+.keycon{position:fixed;z-index:40;width:344px;padding:14px 16px 14px;border-radius:16px;background:var(--night);border:1px solid #3a2b22;
+  box-shadow:0 18px 40px rgba(0,0,0,.6);color:var(--tx);display:flex;flex-direction:column;gap:9px}
+.keycon .kh,.keycon .kh2{display:flex;align-items:center;gap:10px;font:700 10px var(--rock);letter-spacing:1.8px;color:#93a08f}
+.keycon .kh2{margin-top:4px;font-size:9.5px;color:var(--mu)}
+.keycon .kwarn{margin-left:auto;font:400 11px var(--book);letter-spacing:0;color:var(--ochre)}
+.kbig{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding:10px 14px 12px;border-radius:12px;background:linear-gradient(180deg,#33251d,#211812);border:1px solid #47362a}
+.kbig b{display:block;font:400 30px/1.05 var(--cooper);color:var(--cream);white-space:nowrap}
+.kbig .kchord{display:block;margin-top:3px;font-size:15px;color:var(--ochre)}
+.kmeter{flex:none;width:104px;display:flex;flex-direction:column;gap:5px;align-items:flex-end;padding-bottom:2px}
+.kmeter .km{width:100%;height:6px;border-radius:3px;background:#140f0c;box-shadow:inset 0 1px 2px rgba(0,0,0,.6);overflow:hidden}
+.kmeter .km i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#6A7568,var(--ochre))}
+.kmeter span{font-size:10.5px;color:var(--mu);white-space:nowrap}
+.krow{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:12.5px;color:var(--mu)}
+.krow b{font:400 13px var(--med);color:var(--tx);text-align:right}
+.krow em,.ks em,.kchord em{font-style:normal;color:var(--ochre);font-size:11.5px;margin-left:4px}
+.krow .kalt{color:#cfc8b8}
+.kchips{display:flex;flex-wrap:wrap;gap:6px}
+.kc{display:flex;flex-direction:column;align-items:center;min-width:40px;padding:5px 7px 4px;border-radius:9px;background:#1f1712;border:1px solid #3a2b22}
+.kc b{font:400 14px var(--cooper);color:var(--cream);white-space:nowrap}
+.kc small{font:700 8.5px var(--rock);color:var(--dim);letter-spacing:.5px;margin-top:1px}
+.kc.t{background:var(--heath);border-color:#8a3a22}
+.kc.t b{color:#f0b878}
+.kc.x{border-style:dashed}
+.ksec{display:flex;flex-direction:column;gap:5px}
+.ks{display:grid;grid-template-columns:78px 1fr auto;align-items:baseline;gap:8px;padding:5px 10px;border-radius:8px;background:#1f1712;font-size:12px}
+.ks span{color:var(--mu);font-size:11px}
+.ks b{font:400 13px var(--cooper);color:var(--tx)}
+.kempty b{display:block;font:400 19px var(--cooper);color:var(--cream)}
+.kempty span{display:block;margin-top:4px;color:var(--mu);font-size:12.5px;line-height:1.4}
+.kfoot{display:flex;justify-content:flex-end;margin-top:3px}
+.kbtn{min-width:150px}
