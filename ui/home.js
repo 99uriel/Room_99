@@ -76,13 +76,12 @@ export function initHome({ onState }) {
   let dlgCard = null;
   function closeDlg() { dlg.hidden = true; home.classList.remove('dlg'); if (dlgCard) dlgCard.classList.remove('focus'); dlgCard = null; }
   function ask(card, kind) {
-    const n = card.dataset.name, when = card.querySelector('small').textContent;
+    const n = card.dataset.name;
     dlgCard = card; card.classList.add('focus');
     dlg.innerHTML = kind === 'delete' ? `
       <form class="hm-box"><h4>Borrar este proyecto</h4>
         <div class="hm-btns"><button type="button" class="btn" data-x>Cancelar</button><button class="btn danger">Borrar</button></div></form>` : `
-      <form class="hm-box"><div class="hm-bic">${PENCIL}</div><h4>Renombrar proyecto</h4>
-        <div class="hm-who"><b>${esc(n)}</b><small>${esc(when)}</small></div>
+      <form class="hm-box"><h4>Renombrar proyecto</h4>
         <input maxlength="60" value="${esc(n)}" placeholder="Nuevo nombre" autocomplete="off">
         <div class="hm-btns"><button type="button" class="btn" data-x>Cancelar</button><button class="btn pri">Guardar</button></div></form>`;
     dlg.hidden = false; home.classList.add('dlg');

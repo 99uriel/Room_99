@@ -61,14 +61,7 @@
 .hm-dlg[hidden]{display:none}
 .hm-box{width:400px;padding:26px 26px 22px;border-radius:18px;background:var(--oil);border:1px solid var(--line);
   box-shadow:0 24px 60px rgba(0,0,0,.6);text-align:center;animation:fadeUp .18s both}
-.hm-bic{display:grid;place-items:center;width:54px;height:54px;margin:0 auto 12px;border-radius:50%;background:var(--ochre);color:var(--night)}
-.hm-bic.del{background:var(--heath);color:var(--cream)}
-.hm-bic svg{width:26px;height:26px}
 .hm-box h4{font:400 22px var(--cooper);color:var(--tx);margin-bottom:18px}
-.hm-who{padding:10px 12px;border-radius:10px;background:var(--p2);border:1px solid var(--line);margin-bottom:12px}
-.hm-who b{display:block;font:400 18px var(--cooper);color:var(--cream);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hm-who small{font:13px var(--book);color:var(--mu)}
-.hm-box p{font:14px/1.45 var(--book);color:var(--mu);margin-bottom:18px}
 .hm-box input{width:100%;padding:11px 14px;margin-bottom:18px;border-radius:10px;border:1px solid var(--line);background:var(--p2);color:var(--tx);font-size:16px;outline:none;user-select:text}
 .hm-box input:focus{border-color:var(--ochre)}
 .hm-btns{display:flex;gap:10px;justify-content:center}
