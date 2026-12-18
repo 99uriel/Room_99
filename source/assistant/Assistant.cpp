@@ -2,6 +2,7 @@
 #include "../Session.h"
 #include "../Pedals.h"
 #include "../Export.h"
+#include "../master/Master.h"
 
 #include <juce_dsp/juce_dsp.h>
 
@@ -2010,6 +2011,8 @@ juce::var Assistant::applyOne (const juce::var& a)
             plugin->state.setProperty (tagProperty, tag, nullptr);
             return list.insertPlugin (plugin->state, -1).get();
         };
+
+        room99::master::disable (*edit);   // one master at a time
 
         // In this order, after any master plugins the user has: EQ -> glue compressor -> limiter.
         int added = 0;

@@ -1,6 +1,7 @@
 #include "Session.h"
 #include "Pedals.h"
 #include "Export.h"
+#include "master/Master.h"
 #include "BuildPaths.h"
 
 namespace
@@ -187,6 +188,8 @@ Session::Session (Emitter e)
     : emit (std::move (e)),
       engine (std::make_unique<Room99Storage>(), room99::pedals::makeUIBehaviour(), std::make_unique<Room99Behaviour>())
 {
+    room99::master::registerPlugin (engine);
+
     auto& dm = engine.getDeviceManager();
 
     preferLowLatencyDevice();
@@ -856,6 +859,7 @@ juce::var Session::getState()
                          { "metronome",    metronomeToVar() },
                          { "original",     makeObject ({ { "pitch", (double) originalSettings().first },
                                                          { "speed", originalSettings().second } }) },
+                         { "master",       room99::master::get (*edit) },
                          { "device",       deviceToVar() } });
 }
 
@@ -1501,6 +1505,41 @@ void Session::pickPhoto (std::function<void (juce::var)> done)
     });
 }
 
+juce::var Session::setMaster (const juce::var& changes)
+{
+    if (edit->isRendering())
+        return makeObject ({ { "error", text ("Espera a que termine de medir o exportar.") } });
+
+    room99::master::set (*edit, changes);
+    markChanged();
+    return getState();
+}
+
+void Session::calibrateMaster (bool choosePreset, std::function<void (juce::var)> done)
+{
+    if (edit->getTransport().isRecording() || importing || exporting)
+    {
+        done (makeObject ({ { "error", text ("Ahorita no se puede analizar: termina de grabar o exportar.") } }));
+        return;
+    }
+
+    // The renders use the Edit on another thread, like an export.
+    exporting = true;
+    auto weak = juce::WeakReference<Session> (this);
+
+    room99::master::calibrate (*edit, choosePreset, [weak, done = std::move (done)] (juce::var result)
+    {
+        if (auto* s = weak.get())
+        {
+            s->exporting = false;
+            s->markChanged();
+            auto r = s->getState();
+            r.getDynamicObject()->setProperty ("result", result);
+            done (r);
+        }
+    });
+}
+
 void Session::runExport (std::function<void (juce::var)> done, const Starter& start)
 {
     auto& tc = edit->getTransport();
@@ -1657,6 +1696,7 @@ void Session::timerCallback()
     tickObject->setProperty (ids::inputDb,   inputDb);
     tickObject->setProperty (ids::outL,      outL);
     tickObject->setProperty (ids::outR,      outR);
+    tickObject->setProperty ("master",       room99::master::meter (*edit));
 
     emit (ids::tick, tickPayload);
 

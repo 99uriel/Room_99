@@ -65,6 +65,10 @@ public:
     juce::var undo (bool redo);
     /** { mode: "off"|"rec"|"always", bpm, countIn: 0|1|2 bars }; any key may be missing. Returns state. */
     juce::var setMetronome (const juce::var& settings);
+    /** The song's master (see master::set). Returns state. */
+    juce::var setMaster (const juce::var& changes);
+    /** Renders the song to set the master's gain (and with choosePreset, its preset). done gets state plus { result }. */
+    void calibrateMaster (bool choosePreset, std::function<void (juce::var)> done);
     /** { pitch: semitones -6..6, speed: 0.5..1.0 } for every original track. Returns state. */
     juce::var setOriginal (const juce::var& settings);
     /** Plays this take and mutes the takes it overlaps on its track. Returns state. */

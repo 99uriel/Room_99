@@ -13,6 +13,7 @@ import * as KEY from './key.js';
 import * as LYRICS from './lyrics.js';
 import { undo, redo, syncExtras } from './extras.js';
 import { openClipDialog } from './clip.js';
+import { syncMaster } from './master.js';
 
 const el = {};
 for (const id of ['sessName', 'sessSub', 'inputChip', 'inputName', 'latChip', 'btnAssist', 'btnExport', 'clkMain', 'clkTenth', 'clkLen',
@@ -37,6 +38,7 @@ function applyState(st) {
   renderTop();
   KEY.sync(st);
   syncExtras(st);
+  syncMaster(st);
   TL.renderTracks();
   BD.refreshBoard();
   syncClock();
