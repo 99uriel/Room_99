@@ -12,10 +12,10 @@ export function syncTrack(id) {
   const t = trackById(id);
   if (!t) return;
   for (const root of document.querySelectorAll(`[data-tid="${CSS.escape(id)}"]`)) {
-    const fill = root.querySelector('.vol > div');
-    if (fill) fill.style.width = (dbToPos(t.volume) * 100).toFixed(2) + '%';
-    const vt = root.querySelector('.vt');
-    if (vt) vt.textContent = fmtDb(t.volume);
+    const fill = root.querySelector('.vol > div'), w = (dbToPos(t.volume) * 100).toFixed(2) + '%';
+    if (fill && fill.style.width !== w) fill.style.width = w;
+    const vt = root.querySelector('.vt'), txt = fmtDb(t.volume);
+    if (vt && vt.textContent !== txt) vt.textContent = txt;
     const pan = root.querySelector('.pan3');
     if (pan) setPan(pan, t.pan);
     const m = root.querySelector('.msb.m');
@@ -51,38 +51,44 @@ function tidOf(el) {
   return r ? r.dataset.tid : null;
 }
 
-// fader: clic para saltar, arrastre horizontal, doble clic = 0 dB, rueda = ±0.5 dB
+// paneo redondeado, con retén en el centro salvo en ajuste fino
+const panOf = (u, fine) => {
+  const p = Math.round(clamp(u, -1, 1) * 100) / 100;
+  return !fine && Math.abs(p) < 0.025 ? 0 : p;
+};
+
+// fader: clic para saltar, arrastre horizontal (Mayús = fino, sin saltar), doble clic = 0 dB, rueda = ±0.5 dB
+// paneo: arrastre vertical (Mayús = fino), doble clic = centro, rueda = ±5
 document.addEventListener('pointerdown', (ev) => {
   const vol = ev.target.closest('.vol');
+  const pan = vol ? null : ev.target.closest('.pan3');
+  const el = vol || pan;
+  const id = el && tidOf(el);
+  const t = id && trackById(id);
+  if (!t || ev.button !== 0) return;
+  ev.preventDefault();
+  hooks.selectTrack(id);
   if (vol) {
-    const id = tidOf(vol);
-    if (!id) return;
-    ev.preventDefault();
-    hooks.selectTrack(id);
-    const r = vol.getBoundingClientRect();
-    const apply = (x) => setTrackProp(id, 'volume', posToDb((x - r.left) / r.width));
-    apply(ev.clientX);
-    const target = vol;
-    startDrag({ button: ev.button, currentTarget: target, pointerId: ev.pointerId, clientX: ev.clientX, clientY: ev.clientY },
-      (dx, dy, e) => apply(e.clientX), null);
+    const width = vol.getBoundingClientRect().width || 1;
+    let u = dbToPos(t.volume);
+    if (!ev.shiftKey) {
+      u = (ev.clientX - vol.getBoundingClientRect().left) / width;
+      setTrackProp(id, 'volume', posToDb(u));
+    }
+    // relativo desde aquí (u no se limita, así el fader sigue al puntero al volver de un extremo)
+    startDrag(ev, (dx, dy, e, sx) => {
+      u += (sx / width) * (e.shiftKey ? 0.15 : 1);
+      const db = posToDb(u, e.shiftKey ? 10 : 2);
+      if (db !== trackById(id)?.volume) setTrackProp(id, 'volume', db);
+    }, null, vol);
     return;
   }
-  const pan = ev.target.closest('.pan3');
-  if (pan) {
-    const id = tidOf(pan);
-    const t = trackById(id);
-    if (!t) return;
-    ev.preventDefault();
-    hooks.selectTrack(id);
-    const p0 = t.pan || 0;
-    startDrag({ button: ev.button, currentTarget: pan, pointerId: ev.pointerId, clientX: ev.clientX, clientY: ev.clientY },
-      (dx, dy) => {
-        let p = clamp(p0 - dy / 120, -1, 1);
-        p = Math.round(p * 100) / 100;
-        if (Math.abs(p) < 0.025) p = 0;
-        if (p !== trackById(id)?.pan) setTrackProp(id, 'pan', p);
-      }, null);
-  }
+  let u = t.pan || 0;
+  startDrag(ev, (dx, dy, e, sx, sy) => {
+    u = clamp(u - sy / (e.shiftKey ? 600 : 120), -1, 1);
+    const p = panOf(u, e.shiftKey);
+    if (p !== trackById(id)?.pan) setTrackProp(id, 'pan', p);
+  }, null, pan);
 });
 
 document.addEventListener('dblclick', (ev) => {
@@ -92,19 +98,19 @@ document.addEventListener('dblclick', (ev) => {
   if (pan && tidOf(pan)) setTrackProp(tidOf(pan), 'pan', 0);
 });
 
-document.addEventListener('wheel', (ev) => {
-  const vol = ev.target.closest('.vol');
-  const pan = vol ? null : ev.target.closest('.pan3');
-  const el = vol || pan;
-  if (!el) return;
+// La rueda se escucha en cada control (no en todo el documento) para que el scroll
+// de las pistas y de la pedalera no tenga que esperar al hilo principal.
+function onWheel(ev) {
+  const el = ev.currentTarget;
   const t = trackById(tidOf(el));
   if (!t) return;
   ev.preventDefault();
-  const dir = ev.deltaY < 0 ? 1 : -1;
-  if (vol) setTrackProp(t.id, 'volume', clamp(Math.round((t.volume + dir * 0.5) * 2) / 2, -60, 6));
-  else {
-    let p = clamp(Math.round((t.pan + dir * 0.05) * 100) / 100, -1, 1);
-    if (Math.abs(p) < 0.025) p = 0;
-    setTrackProp(t.id, 'pan', p);
-  }
-}, { passive: false });
+  const dir = ev.deltaY < 0 ? 1 : -1, fine = ev.shiftKey;
+  if (el.classList.contains('vol')) {
+    const q = fine ? 10 : 2;   // pasos de 0.1 o 0.5 dB
+    setTrackProp(t.id, 'volume', clamp(Math.round((t.volume + dir / q) * q) / q, -60, 6));
+  } else setTrackProp(t.id, 'pan', panOf(t.pan + dir * (fine ? 0.01 : 0.05), fine));
+}
+export function bindWheel(root) {
+  for (const el of root.querySelectorAll('.vol, .pan3')) el.addEventListener('wheel', onWheel, { passive: false });
+}

@@ -3,12 +3,14 @@
 import { call } from './bridge.js';
 import { store, trackById } from './store.js';
 import { $, esc, clamp, fmtDb, dbToPos, panHtml, setPan, startDrag, sendLatest, hasNext, openMenu, menuIsFor, closeMenu, toast } from './kit.js';
+import { bindWheel, syncTrack } from './controls.js';
 
 const board = $('#board');
 let pedals = [];          // Pedal[] de la pista mostrada
 let pedalsFor = null;     // id de esa pista
 let req = 0;
-let meterL = null, meterR = null;
+let shownFor;             // pista que muestra la pedalera ahora (undefined = nada pintado)
+let meterL = null, meterR = null, meterTxt = '';
 
 // crema, Willow, Ochre, Heath, Oil claro, Night (en ese orden, cíclico)
 const COLORS = [
@@ -21,9 +23,18 @@ const COLORS = [
 ];
 const knobDeg = (v) => (-135 + 270 * clamp(+v || 0, 0, 1)).toFixed(1);
 
+// Con un State nuevo de la misma pista basta con refrescar sus valores (sin reconstruir ni pedir pedales).
+export function refreshBoard() {
+  if (shownFor !== (store.selTrack ?? null) || !trackById(shownFor)) { renderBoard(); return; }
+  updateChainName();
+  syncTrack(shownFor);
+}
+
 export function renderBoard() {
   const t = trackById(store.selTrack);
+  shownFor = t ? t.id : null;
   meterL = meterR = null;
+  meterTxt = '';
   if (!t) {
     board.innerHTML = '<div class="bh"><small>CADENA DE</small><b>—</b></div>' +
       '<div class="peds"><div class="nopeds">Elige una pista para ver su cadena de pedales.</div></div>';
@@ -43,6 +54,7 @@ export function renderBoard() {
   </div>
 </div>`;
   setPan(board.querySelector('.outb .pan3'), t.pan);
+  bindWheel(board);
   meterL = board.querySelector('.omtr .ml');
   meterR = board.querySelector('.omtr .mr');
   if (pedalsFor !== t.id) pedals = [];
@@ -89,6 +101,7 @@ function drawPedals() {
     '<button class="addp" id="addPedal" title="Agregar pedal">+</button>' +
     (pedals.length ? '' : '<div class="nopeds">Sin pedales todavía · toca + para agregar uno</div>');
   ps.scrollLeft = scroll;
+  for (const kn of ps.querySelectorAll('.kn')) kn.addEventListener('wheel', onKnobWheel, { passive: false });
   const hint = $('#chainHint');
   if (hint) hint.textContent = pedals.some((p) => p.isExternal) ? 'Doble clic en un pedal VST3 para abrir su ventana' : '';
 }
@@ -99,10 +112,14 @@ export function updateChainName() {
   if (t && b) b.textContent = t.name;
 }
 
-// medidor de salida (0..1 por canal); usa transform para no recalcular el layout
+// medidor de salida (0..1 por canal); usa transform para no recalcular el layout y solo escribe si cambió
 export function setOutMeter(l, r) {
-  if (meterL) meterL.style.transform = `scaleX(${(1 - l).toFixed(3)})`;
-  if (meterR) meterR.style.transform = `scaleX(${(1 - r).toFixed(3)})`;
+  if (!meterL) return;
+  const a = (1 - l).toFixed(3), b = (1 - r).toFixed(3);
+  if (a + b === meterTxt) return;
+  meterTxt = a + b;
+  meterL.style.transform = `scaleX(${a})`;
+  meterR.style.transform = `scaleX(${b})`;
 }
 
 const pedalOf = (el) => {
@@ -110,34 +127,46 @@ const pedalOf = (el) => {
   return ped ? pedals.find((p) => p.id === ped.dataset.pid) : null;
 };
 
-// perillas: arrastre vertical
-board.addEventListener('pointerdown', (ev) => {
-  const kn = ev.target.closest('.kn');
-  if (!kn) return;
+// perillas: arrastre vertical (Mayús = fino) y rueda
+function knobOf(kn) {
   const p = pedalOf(kn);
   const kw = kn.closest('.kw');
   const prm = p && p.params.find((x) => x.id === kw.dataset.param);
-  if (!prm) return;
+  return prm ? { tid: store.selTrack, pid: p.id, prm, kn, kw } : null;
+}
+function setKnob(k, v) {
+  const { tid, pid, prm, kn, kw } = k;
+  if (v === prm.value) return;
+  prm.value = v;
+  kn.style.setProperty('--a', knobDeg(v) + 'deg');
+  const key = `pp:${pid}:${prm.id}`;
+  sendLatest(key, () => call('setPedalParam', tid, pid, prm.id, v).then((res) => {
+    if (!res || !Array.isArray(res.params)) return;
+    const np = res.params.find((x) => x.id === prm.id);
+    if (!np) return;
+    prm.text = np.text;
+    if (!hasNext(key)) prm.value = np.value;
+    const b = kw.querySelector('b');
+    if (b && b.textContent !== np.text) b.textContent = np.text;
+  }));
+}
+board.addEventListener('pointerdown', (ev) => {
+  const kn = ev.target.closest('.kn');
+  const k = kn && knobOf(kn);
+  if (!k) return;
   ev.preventDefault();
-  const tid = store.selTrack, pid = p.id, v0 = prm.value;
-  startDrag({ button: ev.button, currentTarget: kn, pointerId: ev.pointerId, clientX: ev.clientX, clientY: ev.clientY },
-    (dx, dy, e) => {
-      const fine = e.shiftKey ? 600 : 150;
-      const v = clamp(v0 - dy / fine, 0, 1);
-      prm.value = v;
-      kn.style.setProperty('--a', knobDeg(v) + 'deg');
-      const key = `pp:${pid}:${prm.id}`;
-      sendLatest(key, () => call('setPedalParam', tid, pid, prm.id, v).then((res) => {
-        if (!res || !Array.isArray(res.params)) return;
-        const np = res.params.find((x) => x.id === prm.id);
-        if (!np) return;
-        prm.text = np.text;
-        if (!hasNext(key)) prm.value = np.value;
-        const b = kw.querySelector('b');
-        if (b) b.textContent = np.text;
-      }));
-    }, null);
+  let u = k.prm.value;
+  startDrag(ev, (dx, dy, e, sx, sy) => {
+    u = clamp(u - sy / (e.shiftKey ? 600 : 150), 0, 1);
+    setKnob(k, u);
+  }, null, kn);
 });
+function onKnobWheel(ev) {
+  const k = knobOf(ev.currentTarget);
+  if (!k) return;
+  ev.preventDefault();
+  setKnob(k, clamp(k.prm.value + (ev.deltaY < 0 ? 1 : -1) * (ev.shiftKey ? 0.002 : 0.02), 0, 1));
+}
 
 board.addEventListener('click', (ev) => {
   const t = trackById(store.selTrack);

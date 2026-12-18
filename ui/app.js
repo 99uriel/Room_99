@@ -28,11 +28,10 @@ function applyState(st) {
   }
   if (store.selClip && !clipById(store.selClip)) store.selClip = null;
   renderTop();
-  TL.measure();
-  TL.renderRuler();
   TL.renderTracks();
-  BD.renderBoard();
-  paintTick(true);
+  BD.refreshBoard();
+  syncClock();
+  paint(true);
 }
 function flushPending() {
   if (store.pendingState && dragState.n === 0 && !store.editing) applyState(store.pendingState);
@@ -43,7 +42,8 @@ function applyTransport(T) {
   if (!T || typeof T !== 'object') return;
   const { playing, recording, position, looping, loopStart, loopEnd } = T;
   Object.assign(store.tick, { playing, recording, position, looping, loopStart, loopEnd });
-  paintTick();
+  syncClock(true);
+  paint();
 }
 
 function selectTrack(id) {
@@ -55,24 +55,27 @@ function selectTrack(id) {
 
 function trackChanged(id, prop) {
   if (prop === 'mute' || prop === 'solo') TL.updateQuiet();
-  if (prop === 'arm') { TL.refreshSubs(); P.status = null; paintTick(); }
-  if (prop === 'name') { BD.updateChainName(); P.status = null; paintTick(); }
+  if (prop === 'arm') { TL.refreshSubs(); P.status = null; paint(); }
+  if (prop === 'name') { BD.updateChainName(); P.status = null; paint(); }
 }
 
 Object.assign(hooks, { applyState, applyTransport, selectTrack, trackChanged, flushPending, seek });
 
 // ── barra superior ──
+const setText = (e, v) => { if (e.textContent !== v) e.textContent = v; };   // sin tocar el DOM si no cambió
 function renderTop() {
   const st = store.state, d = st.device || {};
-  el.sessName.textContent = st.session?.name || 'Sesión sin nombre';
+  setText(el.sessName, st.session?.name || 'Sesión sin nombre');
   const sr = +d.sampleRate;
-  el.sessSub.textContent = d.name ? `${d.name}${sr ? ' · ' + (sr / 1000).toFixed(1).replace(/\.0$/, '') + ' kHz' : ''}` : 'Sin dispositivo de audio';
+  setText(el.sessSub, d.name ? `${d.name}${sr ? ' · ' + (sr / 1000).toFixed(1).replace(/\.0$/, '') + ' kHz' : ''}` : 'Sin dispositivo de audio');
   el.sessSub.title = st.session?.folder || '';
-  el.inputName.textContent = st.currentInput || 'Sin entrada';
-  el.latChip.textContent = d.latencyMs != null && isFinite(d.latencyMs) ? `Latencia ${(+d.latencyMs).toFixed(1)} ms` : 'Ajustes de audio';
+  setText(el.inputName, st.currentInput || 'Sin entrada');
+  el.inputChip.title = st.currentInput ? 'Entrada de audio: ' + st.currentInput : 'Entrada de audio';
+  setText(el.latChip, d.latencyMs != null && isFinite(d.latencyMs) ? `Latencia ${(+d.latencyMs).toFixed(1)} ms` : 'Ajustes de audio');
   el.singTg.classList.toggle('on', !!st.singMode);
-  el.mtrLabel.textContent = 'ENTRADA · ' + (st.currentInput || 'ninguna').toLocaleUpperCase('es-MX');
-  el.clkLen.textContent = '/ ' + fmtTime(st.length);
+  setText(el.mtrLabel, 'ENTRADA · ' + (st.currentInput || 'ninguna').toLocaleUpperCase('es-MX'));
+  el.mtrLabel.title = st.currentInput || '';
+  setText(el.clkLen, '/ ' + fmtTime(st.length));
 }
 
 el.inputChip.addEventListener('click', () => {
@@ -125,10 +128,21 @@ on('exportProgress', (m) => { if (exporting && m) exportLabel(m.progress); });
 function tr(action, ...args) {
   return call('transport', action, ...args).then(applyTransport).catch((e) => console.error(e));
 }
-function seek(sec) {
+// salto local inmediato; hasta que el motor conteste se ignoran los ticks que traen la posición vieja
+function jump(sec) {
   store.tick.position = sec;
-  paintTick();
+  syncClock(true);
+  C.hold = performance.now() + 400;
+  paint();
+}
+function seek(sec) {
+  jump(sec);
   tr('seek', sec);
+}
+function toStart() {
+  const t = store.tick;
+  jump(t.looping && t.loopEnd - t.loopStart >= 0.5 ? t.loopStart : 0);
+  tr('start');
 }
 function record() {
   const st = store.state;
@@ -141,16 +155,16 @@ function record() {
 }
 function toggleLoop() {
   const t = store.tick, L = store.state?.length || 60;
-  if (t.looping) { t.looping = false; paintTick(); return tr('loop', false); }
-  if (t.loopEnd - t.loopStart >= 0.5) { t.looping = true; paintTick(); return tr('loop', true); }
+  if (t.looping) { t.looping = false; paint(); return tr('loop', false); }
+  if (t.loopEnd - t.loopStart >= 0.5) { t.looping = true; paint(); return tr('loop', true); }
   let a = clamp(Math.round((t.position || 0) * 10) / 10, 0, L);
   const b = Math.min(L, a + 20);
   if (b - a < 20) a = Math.max(0, b - 20);
   Object.assign(t, { looping: true, loopStart: a, loopEnd: b });
-  paintTick();
+  paint();
   return tr('loop', true, a, b);
 }
-el.btnStart.addEventListener('click', () => tr('start'));
+el.btnStart.addEventListener('click', toStart);
 el.btnPlay.addEventListener('click', () => tr('toggle'));
 el.btnRec.addEventListener('click', record);
 el.btnLoop.addEventListener('click', toggleLoop);
@@ -162,7 +176,31 @@ el.singMode.addEventListener('click', () => {
   call('setSingMode', st.singMode).then(applyState);
 });
 
-// ── medidores ──
+// ── posición: el motor manda ticks a ~30 Hz; entre tick y tick se avanza con el reloj
+// del navegador para que el cabezal y el reloj se muevan a la frecuencia de la pantalla ──
+const C = { base: 0, at: 0, run: false, hold: 0 };   // posición = base + (ahora − at) mientras run
+function posAt(now) {
+  if (!C.run) return C.base;
+  const t = store.tick, span = t.loopEnd - t.loopStart;
+  let p = C.base + Math.max(0, now - C.at) / 1000;
+  if (t.looping && !t.recording && span >= 0.5 && C.base < t.loopEnd && p >= t.loopEnd) p = t.loopStart + ((p - t.loopEnd) % span);
+  return Math.min(p, store.state ? store.state.length : p);
+}
+// snap: saltar exacto (seek, play/stop, respuesta del motor). Si no, el error que traiga el tick
+// (jitter de entrega) se corrige de a poco, máx. 8 ms por tick: nunca retrocede ni se aleja del motor.
+function syncClock(snap) {
+  const now = performance.now();
+  if (!snap && now < C.hold) return;
+  if (snap) C.hold = 0;
+  const t = store.tick, pos = Math.max(0, +t.position || 0), run = !!t.playing;
+  const cur = posAt(now), err = pos - cur;
+  if (snap || !run || !C.run || Math.abs(err) > 0.1) { C.base = pos; C.run = run; }
+  else C.base = cur + clamp(err * 0.25, -0.008, 0.008);
+  C.at = now;
+  kick();
+}
+
+// ── medidores: subida inmediata, caída suave (~300 ms) ──
 const SEGS = 24;
 const segEls = [], segCls = [];
 for (let i = 0; i < SEGS; i++) {
@@ -172,18 +210,21 @@ for (let i = 0; i < SEGS; i++) {
   segEls.push(s);
   segCls.push(s.className);
 }
-const M = { inDb: -100, peak: -100, peakT: 0, oL: -100, oR: -100, last: performance.now(), txtT: 0, txt: '' };
+const M = { inp: 0, peak: 0, peakT: 0, l: 0, r: 0, last: 0, txtT: 0, txt: '' };
+const lvl = (db) => clamp(((isFinite(db) ? db : -100) + 60) / 60, 0, 1);   // −60..0 dB → 0..1
 
-function meters(t) {
-  const now = performance.now();
-  const dt = Math.min(0.25, (now - M.last) / 1000);
+// devuelve true si algo sigue cayendo (hace falta otro cuadro)
+function meters(now) {
+  const dt = clamp((now - M.last) / 1000, 0, 0.1);
   M.last = now;
-  const fall = 28 * dt;  // dB por tick
-  const inDb = isFinite(t.inputDb) ? t.inputDb : -100;
-  M.inDb = Math.max(inDb, M.inDb - fall);
-  if (inDb >= M.peak) { M.peak = inDb; M.peakT = now; } else if (now - M.peakT > 900) M.peak -= 30 * dt;
-  const lit = clamp(Math.round(((M.inDb + 60) / 60) * SEGS), 0, SEGS);
-  const pk = Math.round(((M.peak + 60) / 60) * SEGS) - 1;
+  const k = 1 - Math.exp(-dt / 0.1);
+  const t = store.tick, tIn = lvl(t.inputDb), tL = lvl(t.outL), tR = lvl(t.outR);
+  const ease = (cur, tg) => (tg >= cur ? tg : cur + (tg - cur) * k);
+  M.inp = ease(M.inp, tIn);
+  M.l = ease(M.l, tL);
+  M.r = ease(M.r, tR);
+  if (M.inp >= M.peak) { M.peak = M.inp; M.peakT = now; } else if (now - M.peakT > 900) M.peak = Math.max(M.inp, M.peak - 0.5 * dt);
+  const lit = Math.round(M.inp * SEGS), pk = Math.round(M.peak * SEGS) - 1;
   for (let i = 0; i < SEGS; i++) {
     const onSeg = i < lit || (i === pk && pk >= lit);
     const c = (i >= 21 ? 'r' : '') + (onSeg ? (i >= 21 ? ' a' : i < 16 ? 'a' : 'b') : '');
@@ -191,15 +232,16 @@ function meters(t) {
   }
   if (now - M.txtT > 180) {
     M.txtT = now;
-    const txt = M.inDb <= -59.5 ? '-60 dB' : Math.round(M.inDb) + ' dB';   // Cooper Black: guion normal
+    const db = M.inp * 60 - 60;
+    const txt = db <= -59.5 ? '-60 dB' : Math.round(db) + ' dB';   // Cooper Black: guion normal
     if (txt !== M.txt) { M.txt = txt; el.mtrDb.textContent = txt; }
   }
-  M.oL = Math.max(isFinite(t.outL) ? t.outL : -100, M.oL - fall);
-  M.oR = Math.max(isFinite(t.outR) ? t.outR : -100, M.oR - fall);
-  BD.setOutMeter(clamp((M.oL + 60) / 60, 0, 1), clamp((M.oR + 60) / 60, 0, 1));
+  BD.setOutMeter(M.l, M.r);
+  const e = 0.001;
+  return M.inp > tIn + e || M.l > tL + e || M.r > tR + e || M.peak > M.inp + e;
 }
 
-// ── tick: solo toca lo que cambió ──
+// ── pintado: solo toca lo que cambió ──
 const P = { tenths: null, playing: null, recording: null, looping: null, status: null };
 function statusOf(t) {
   let text, cls;
@@ -211,49 +253,59 @@ function statusOf(t) {
   if (t.looping) text += ' · BUCLE';
   return { text, cls };
 }
-function paintTick(force) {
+// force: después de reconstruir las pistas o cambiar de tamaño (vuelve a colocar cabezal, bucle y toma)
+function paint(force, now = performance.now()) {
   const t = store.tick;
   if (!store.state) return;
-  const pos = Math.max(0, +t.position || 0);
+  const pos = posAt(now);
   const tenths = Math.floor(pos * 10 + 1e-6);
-  if (force || tenths !== P.tenths) {
+  if (tenths !== P.tenths) {
     P.tenths = tenths;
     el.clkMain.textContent = fmtTime(pos);
     el.clkTenth.textContent = '.' + (tenths % 10);
   }
-  if (force || t.playing !== P.playing) {
+  if (t.playing !== P.playing) {
     P.playing = !!t.playing;
     el.btnPlay.innerHTML = t.playing ? ICON_STOP : ICON_PLAY;
     el.btnPlay.classList.toggle('on', !!t.playing);
     el.btnPlay.title = t.playing ? 'Detener (Espacio)' : 'Reproducir (Espacio)';
   }
-  if (force || t.recording !== P.recording) {
-    if (t.recording && !P.recording) store.recStart = pos;
+  if (t.recording !== P.recording) {
+    if (t.recording && !P.recording) store.recStart = Math.max(0, +t.position || 0);
     if (!t.recording) store.recStart = null;
     P.recording = !!t.recording;
     el.btnRec.classList.toggle('on', !!t.recording);
     el.btnRec.title = t.recording ? 'Detener grabación (R)' : 'Grabar (R)';
   }
-  if (force || t.looping !== P.looping) {
+  if (t.looping !== P.looping) {
     P.looping = !!t.looping;
     el.btnLoop.classList.toggle('on', !!t.looping);
   }
   const s = statusOf(t);
-  if (force || s.text !== P.status) {
+  if (s.text !== P.status) {
     P.status = s.text;
     el.status.textContent = s.text;
     el.status.className = s.cls;
   }
   TL.updatePlayhead(pos, force);
   TL.updateLoop(force);
-  if (t.recording || force) TL.updateRecClip();
+  TL.updateRecClip(pos, force);
+}
+
+// un solo bucle de requestAnimationFrame; se apaga solo cuando nada se mueve
+let raf = 0;
+function kick() { if (!raf) raf = requestAnimationFrame(frame); }
+function frame(now) {
+  raf = 0;
+  paint(false, now);
+  if (meters(now) || C.run) kick();
 }
 
 on('tick', (t) => {
   if (!t) return;
   Object.assign(store.tick, t);
-  paintTick();
-  meters(store.tick);
+  syncClock();
+  kick();
 });
 on('state', applyState);
 on('toast', (m) => { if (m && m.message) toast(m.message, m.kind); });
@@ -267,7 +319,7 @@ addEventListener('keydown', (e) => {
   switch (e.key) {
     case ' ': e.preventDefault(); if (!e.repeat) tr('toggle'); break;
     case 'r': case 'R': e.preventDefault(); if (!e.repeat) record(); break;
-    case 'Home': case 'Enter': e.preventDefault(); tr('start'); break;
+    case 'Home': case 'Enter': e.preventDefault(); if (!e.repeat) toStart(); break;
     case 'l': case 'L': e.preventDefault(); if (!e.repeat) toggleLoop(); break;
     case 'Escape': closeMenu(); break;
     default:
@@ -288,8 +340,7 @@ new ResizeObserver(() => {
     TL.measure();
     TL.renderRuler();
     TL.drawWaves();
-    TL.updatePlayhead(store.tick.position, true);
-    TL.updateLoop(true);
+    paint(true);
   });
 }).observe(el.rows);
 

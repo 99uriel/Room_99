@@ -3,13 +3,15 @@
 import { call } from './bridge.js';
 import { store, hooks, trackById, clipById } from './store.js';
 import { $, esc, clamp, fmtTime, fmtDb, dbToPos, panHtml, setPan, startDrag, openMenu, menuIsFor, closeMenu, toast } from './kit.js';
-import { setTrackProp } from './controls.js';
+import { setTrackProp, bindWheel } from './controls.js';
 
 const rows = $('#rows'), rin = $('#rin'), ruler = $('#ruler'), ticksEl = $('#ticks');
 const pill = $('#loopPill'), lstrip = $('#lstrip'), rph = $('#rph'), btnPlus = $('#btnPlus');
-let ph = null, loopr = null, recEl = null;
-let laneW = 1;
+let recEl = null;
+let laneW = 1, sbw = -1, ticksHtml = '';
+let trkEls = new Map();        // trackId -> { key, el }: pistas ya construidas; se reutilizan si no cambiaron
 const peakCache = new Map();   // "clipId|largo|offset" -> { n, data, pending }
+const waves = new Map();       // clipId -> { cv, sig, data }: el canvas ya pintado; sobrevive a las reconstrucciones
 
 const H_MINE = 96, H_ORIG = 76;
 const COL_ORIG = '#6A7568', COL_MINE = '#c88a48', COL_SEL = '#f0c07f';
@@ -18,8 +20,8 @@ const lengthOf = () => Math.max(1, store.state?.length || 60);
 
 // ── medidas (solo al cambiar de tamaño o al reconstruir) ──
 export function measure() {
-  const sbw = rows.offsetWidth - rows.clientWidth;
-  document.documentElement.style.setProperty('--sbw', sbw + 'px');
+  const w = rows.offsetWidth - rows.clientWidth;
+  if (w !== sbw) { sbw = w; document.documentElement.style.setProperty('--sbw', w + 'px'); }   // en :root recalcula todo: solo si cambió
   laneW = ruler.clientWidth || 1;
 }
 
@@ -35,7 +37,7 @@ export function renderRuler() {
     if (p > 97) break;
     html += `<span class="tick" style="left:${p.toFixed(3)}%">${fmtTime(s)}</span>`;
   }
-  ticksEl.innerHTML = html;
+  if (html !== ticksHtml) ticksEl.innerHTML = ticksHtml = html;
 }
 
 // ── pistas ──
@@ -51,7 +53,7 @@ function clipHtml(c, t, L) {
   const w = (clamp(c.length, 0, L) / L) * 100;
   const s = c.id === store.selClip;
   return `<div class="clip${o ? ' o nolab' : ''}${s ? ' s' : ''}" data-cid="${esc(c.id)}" title="${esc(c.name)}" ` +
-    `style="left:${left.toFixed(4)}%;width:calc(${w.toFixed(4)}% - 3px)">${o ? '' : `<span class="cn">${esc(c.name)}</span>`}<canvas></canvas></div>`;
+    `style="left:${left.toFixed(4)}%;width:calc(${w.toFixed(4)}% - 3px)">${o ? '' : `<span class="cn">${esc(c.name)}</span>`}</div>`;
 }
 
 function trackHtml(t, L) {
@@ -75,30 +77,55 @@ function trackHtml(t, L) {
 
 const IMPORT_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg>';
 
+const tpl = document.createElement('template');
+const make = (html) => { tpl.innerHTML = html; return tpl.content.firstElementChild; };
+const emptyEl = make(`<div class="emptyrow"><div class="empty"><span class="ei">${IMPORT_ICON}</span><div><b>Importa la canción original</b>` +
+  `<span>Elige las pistas separadas de la canción (voz, piano, batería…) para grabar tus capas encima.</span></div>` +
+  `<button class="btn pri" data-act="import">Importar pistas</button></div></div>`);
+const ovEl = make('<div class="ov"><div class="loopr" hidden></div><div class="ph"></div></div>');
+const ph = ovEl.querySelector('.ph'), loopr = ovEl.querySelector('.loopr');
+
+// Con cada State solo se construyen las pistas cuyo contenido cambió; las demás se quedan
+// en su lugar (sin volver a calcular su estilo ni su layout, y con sus formas de onda ya pintadas).
 export function renderTracks() {
   const st = store.state;
   const L = lengthOf();
-  const scroll = rows.scrollTop;
-  let html = '';
-  if (!st.tracks.some((t) => t.kind === 'original')) {
-    html += `<div class="emptyrow"><div class="empty"><span class="ei">${IMPORT_ICON}</span><div><b>Importa la canción original</b>` +
-      `<span>Elige las pistas separadas de la canción (voz, piano, batería…) para grabar tus capas encima.</span></div>` +
-      `<button class="btn pri" data-act="import">Importar pistas</button></div></div>`;
+  const want = st.tracks.some((t) => t.kind === 'original') ? [] : [emptyEl];
+  const next = new Map();
+  for (const t of st.tracks) {
+    const html = trackHtml(t, L), key = html + t.pan;
+    let c = trkEls.get(t.id);
+    if (!c || c.key !== key) {
+      c = { key, el: make(html) };
+      setPan(c.el.querySelector('.pan3'), t.pan);
+      bindWheel(c.el);
+    }
+    next.set(t.id, c);
+    want.push(c.el);
   }
-  for (const t of st.tracks) html += trackHtml(t, L);
-  html += '<div class="ov"><div class="loopr" hidden></div><div class="ph"></div></div>';
-  rin.innerHTML = html;
-  ph = rin.querySelector('.ph');
-  loopr = rin.querySelector('.loopr');
-  recEl = null;
-  for (const el of rin.querySelectorAll('.trk')) setPan(el.querySelector('.pan3'), trackById(el.dataset.tid).pan);
-  rows.scrollTop = scroll;
-  measure();
+  trkEls = next;
+  want.push(ovEl);
+  let cur = rin.firstElementChild;
+  for (const node of want) {
+    if (node === cur) cur = cur.nextElementSibling;
+    else rin.insertBefore(node, cur);
+  }
+  while (cur) { const n = cur.nextElementSibling; cur.remove(); cur = n; }
+  // los canvas ya pintados van (o siguen) en su clip; no se crean ni se repintan si nada cambió
+  const live = new Set();
+  for (const el of rin.querySelectorAll('.clip[data-cid]')) {
+    const id = el.dataset.cid;
+    let wv = waves.get(id);
+    if (!wv) waves.set(id, (wv = { cv: document.createElement('canvas'), sig: '', data: null }));
+    if (wv.cv.parentNode !== el) el.appendChild(wv.cv);
+    live.add(id);
+  }
+  for (const id of waves.keys()) if (!live.has(id)) waves.delete(id);
   updateQuiet();
+  measure();
+  renderRuler();
   drawWaves();
   updateLoop(true);
-  updatePlayhead(store.tick.position, true);
-  updateRecClip();
 }
 
 // pistas apagadas por mute o porque otra está en solo
@@ -115,22 +142,20 @@ export function markSelection() {
   for (const el of rin.querySelectorAll('.trk')) el.classList.toggle('sel', el.dataset.tid === store.selTrack);
 }
 
-// ── formas de onda ──
+// ── formas de onda: cada canvas se pinta una vez y solo se repinta si cambia su tamaño, color o picos ──
 const peakKey = (c) => `${c.id}|${c.length}|${c.offset || 0}`;
 
 export function drawWaves(only) {
   const items = [];
-  const list = only ? only.map((id) => rin.querySelector(`.clip[data-cid="${CSS.escape(id)}"]`)).filter(Boolean)
-    : rin.querySelectorAll('.clip[data-cid]');
-  for (const el of list) {
-    const cv = el.querySelector('canvas');
-    if (cv) items.push({ el, cv, w: cv.clientWidth, h: cv.clientHeight });   // primero todas las lecturas
+  for (const id of only || waves.keys()) {
+    const wv = waves.get(id);
+    if (wv) items.push({ id, wv, w: wv.cv.clientWidth, h: wv.cv.clientHeight });   // primero todas las lecturas
   }
   for (const it of items) drawOne(it);
 }
 
-function drawOne({ el, cv, w, h }) {
-  const found = clipById(el.dataset.cid);
+function drawOne({ id, wv, w, h }) {
+  const found = clipById(id);
   if (!found || w < 2 || h < 2) return;
   const { clip, track } = found;
   const key = peakKey(clip);
@@ -147,14 +172,19 @@ function drawOne({ el, cv, w, h }) {
     }).catch(() => { entry.pending = false; });
   }
   const color = track.kind !== 'mine' ? COL_ORIG : clip.id === store.selClip ? COL_SEL : COL_MINE;
-  paint(cv, w, h, e.data, color);
+  const dpr = window.devicePixelRatio || 1;
+  const sig = `${w}x${h}@${dpr}${color}`;
+  if (sig === wv.sig && e.data === wv.data) return;
+  wv.sig = sig;
+  wv.data = e.data;
+  paint(wv.cv, w, h, dpr, e.data, color);
 }
 
-function paint(cv, w, h, data, color) {
-  const dpr = window.devicePixelRatio || 1;
+function paint(cv, w, h, dpr, data, color) {
   cv.width = Math.max(1, Math.round(w * dpr));
   cv.height = Math.max(1, Math.round(h * dpr));
-  const x = cv.getContext('2d');
+  // en memoria (no en la GPU): son dibujos fijos y así no crean una capa por clip
+  const x = cv.getContext('2d', { willReadFrequently: true });
   x.setTransform(dpr, 0, 0, dpr, 0, 0);
   x.fillStyle = color;
   if (!data || !data.length) {
@@ -175,15 +205,16 @@ function paint(cv, w, h, data, color) {
   x.fill();
 }
 
-// ── cabezal, bucle y toma en curso (los llama cada tick; no reconstruyen nada) ──
+// ── cabezal, bucle y toma en curso (los llama cada cuadro; no reconstruyen nada) ──
 let lastX = null;
 export function updatePlayhead(pos, force) {
-  const x = Math.round(clamp((pos || 0) / lengthOf(), 0, 1) * laneW * 2) / 2;
+  const dpr = window.devicePixelRatio || 1;   // en píxeles enteros del dispositivo: la línea siempre nítida
+  const x = Math.round(clamp((pos || 0) / lengthOf(), 0, 1) * laneW * dpr) / dpr;
   if (!force && x === lastX) return;
   lastX = x;
   const tr = `translateX(${x}px)`;
   rph.style.transform = tr;
-  if (ph) ph.style.transform = tr;
+  ph.style.transform = tr;
 }
 
 let lastLoop = '';
@@ -207,32 +238,38 @@ export function updateLoop(force) {
     pill.hidden = true;
     lstrip.textContent = 'Arrastra sobre la regla para marcar un bucle';
   }
-  if (loopr) {
-    loopr.hidden = !(on && valid);
-    loopr.style.left = l.toFixed(4) + '%';
-    loopr.style.width = w.toFixed(4) + '%';
-  }
+  loopr.hidden = !(on && valid);
+  loopr.style.left = l.toFixed(4) + '%';
+  loopr.style.width = w.toFixed(4) + '%';
 }
 
-export function updateRecClip() {
-  const t = store.tick;
-  if (!t.recording || store.recStart == null || !store.state) {
+let recBox = '';
+export function updateRecClip(pos, force) {
+  if (!store.tick.recording || store.recStart == null || !store.state) {
     if (recEl) { recEl.remove(); recEl = null; }
     return;
   }
-  const armed = store.state.tracks.find((x) => x.armed);
-  const lane = armed && rin.querySelector(`.trk[data-tid="${CSS.escape(armed.id)}"] .lane`);
-  if (!lane) return;
-  if (!recEl || recEl.parentNode !== lane) {
-    if (recEl) recEl.remove();
-    recEl = document.createElement('div');
-    recEl.className = 'clip recclip';
-    recEl.innerHTML = '<span class="cn">Grabando…</span>';
-    lane.appendChild(recEl);
+  if (!recEl || force) {
+    const armed = store.state.tracks.find((x) => x.armed);
+    const lane = armed && rin.querySelector(`.trk[data-tid="${CSS.escape(armed.id)}"] .lane`);
+    if (!lane) return;
+    if (!recEl || recEl.parentNode !== lane) {
+      if (recEl) recEl.remove();
+      recEl = document.createElement('div');
+      recEl.className = 'clip recclip';
+      recEl.innerHTML = '<span class="cn">Grabando…</span>';
+      lane.appendChild(recEl);
+    }
+    recBox = '';
   }
-  const L = lengthOf(), a = store.recStart, b = Math.max(a, t.position);
-  recEl.style.left = ((a / L) * 100).toFixed(4) + '%';
-  recEl.style.width = (((b - a) / L) * 100).toFixed(4) + '%';
+  // en píxeles enteros: solo toca el estilo cuando la toma creció un píxel
+  const L = lengthOf(), a = store.recStart, b = Math.max(a, pos);
+  const left = Math.round((a / L) * laneW), w = Math.round((b / L) * laneW) - left;
+  const box = left + '|' + w;
+  if (box === recBox) return;
+  recBox = box;
+  recEl.style.left = left + 'px';
+  recEl.style.width = w + 'px';
 }
 
 // ── interacción ──

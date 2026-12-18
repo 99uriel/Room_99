@@ -33,10 +33,10 @@ export function dbToPos(db) {
   db = clamp(db, -60, 6);
   return db >= 0 ? 0.75 + (db / 6) * 0.25 : 0.75 * Math.pow((db + 60) / 60, 2.5);
 }
-export function posToDb(p) {
+export function posToDb(p, q = 2) {
   p = clamp(p, 0, 1);
   const db = p >= 0.75 ? ((p - 0.75) / 0.25) * 6 : 60 * Math.pow(p / 0.75, 1 / 2.5) - 60;
-  return Math.round(db * 2) / 2; // pasos de 0.5 dB
+  return Math.round(db * q) / q; // pasos de 1/q dB (0.5 por omisión)
 }
 
 // ── perilla de paneo (arco + L/R + valor) ──
@@ -52,6 +52,8 @@ export function panHtml(pan) {
 }
 export function setPan(el, pan) {
   pan = clamp(pan || 0, -1, 1);
+  if (el.dataset.pan === String(pan)) return;   // ya muestra ese valor
+  el.dataset.pan = pan;
   const deg = pan * 135;
   const [x, y] = arcPoint(deg);
   el.querySelector('.fl').setAttribute('d', Math.abs(deg) < 0.5 ? '' : `M23,2 A19,19 0 0 ${deg > 0 ? 1 : 0} ${x},${y}`);
@@ -60,20 +62,22 @@ export function setPan(el, pan) {
 }
 
 // ── arrastre con captura del puntero ──
-// onMove(dx, dy, ev), onEnd(moved, ev). Cuenta los arrastres activos en dragState.n
+// onMove(dx, dy, ev, sx, sy): dx/dy desde el inicio, sx/sy desde el movimiento anterior
+// (para ajustes relativos, como el fino con Mayús). onEnd(moved, ev).
+// Cuenta los arrastres activos en dragState.n
 export const dragState = { n: 0, onIdle: null };
-export function startDrag(ev, onMove, onEnd) {
+export function startDrag(ev, onMove, onEnd, el = ev.currentTarget) {
   if (ev.button !== 0) return;
-  const el = ev.currentTarget;
   const x0 = ev.clientX, y0 = ev.clientY;
-  let moved = false;
+  let lx = x0, ly = y0, moved = false;
   dragState.n++;
   try { el.setPointerCapture(ev.pointerId); } catch (_) { /* nada */ }
   const move = (e) => {
     const dx = e.clientX - x0, dy = e.clientY - y0;
     if (!moved && Math.abs(dx) + Math.abs(dy) < 3) return;
     moved = true;
-    onMove && onMove(dx, dy, e);
+    onMove && onMove(dx, dy, e, e.clientX - lx, e.clientY - ly);
+    lx = e.clientX; ly = e.clientY;
   };
   const up = (e) => {
     el.removeEventListener('pointermove', move);
@@ -88,27 +92,34 @@ export function startDrag(ev, onMove, onEnd) {
   el.addEventListener('pointercancel', up);
 }
 
-// ── envío "el último gana": mientras una llamada va en camino, solo se guarda la más nueva ──
+// ── envío "el último gana": como mucho una llamada por cuadro y una en camino por clave;
+// lo que llega mientras tanto se reemplaza por lo más nuevo, y el último valor siempre se envía ──
 const lanes = new Map();
 export function sendLatest(key, fn) {
   let l = lanes.get(key);
-  if (!l) { l = { busy: false, next: null }; lanes.set(key, l); }
-  if (l.busy) { l.next = fn; return; }
-  const run = (f) => {
-    l.busy = true;
-    let done = false;
-    const finish = () => {
-      if (done) return; done = true;
-      l.busy = false;
-      if (l.next) { const n = l.next; l.next = null; run(n); }
-    };
-    const t = setTimeout(finish, 2000); // si el motor no contesta, no nos quedamos trabados
-    Promise.resolve().then(f).catch((e) => console.error(e)).finally(() => { clearTimeout(t); finish(); });
+  if (!l) lanes.set(key, (l = { busy: false, next: null, at: -1e9, raf: 0 }));
+  l.next = fn;
+  pump(l);
+}
+function pump(l) {
+  if (l.busy || l.raf || !l.next) return;
+  const now = performance.now();
+  if (now - l.at < 15) { l.raf = requestAnimationFrame(() => { l.raf = 0; pump(l); }); return; }
+  const f = l.next;
+  l.next = null;
+  l.busy = true;
+  l.at = now;
+  let done = false;
+  const finish = () => {
+    if (done) return; done = true;
+    l.busy = false;
+    pump(l);
   };
-  run(fn);
+  const t = setTimeout(finish, 2000); // si el motor no contesta, no nos quedamos trabados
+  Promise.resolve().then(f).catch((e) => console.error(e)).finally(() => { clearTimeout(t); finish(); });
 }
 // ¿hay un valor más nuevo esperando? (entonces no conviene pisar la UI con la respuesta vieja)
-export const hasNext = (key) => { const l = lanes.get(key); return !!(l && l.next); };
+export const hasNext = (key) => !!lanes.get(key)?.next;
 
 // ── avisos ──
 export function toast(message, kind = 'info') {

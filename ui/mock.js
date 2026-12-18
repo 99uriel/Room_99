@@ -1,7 +1,8 @@
 // Motor simulado en memoria, con el mismo contrato que el motor real (docs/CONTRATO.md).
 // Lo usa bridge.js cuando la página se abre en un navegador normal (sin window.__JUCE__).
-// Opciones por URL: ?demo=play (arranca reproduciendo), ?demo=rec (grabando),
-//                   ?demo=vacio (sin pistas originales).
+// Opciones por URL (se pueden combinar con comas, ej. ?demo=largo,play):
+//   play (arranca reproduciendo) · rec (grabando) · vacio (sin pistas originales)
+//   largo (canción de 5 min con 12 pistas, para medir el rendimiento)
 
 const MINUS = '\u2212';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -76,34 +77,37 @@ const AVAILABLE = [
 ];
 
 export function createMock(emit) {
-  const demo = new URLSearchParams(location.search).get('demo') || '';
+  const demo = new Set((new URLSearchParams(location.search).get('demo') || '').split(','));
   let idn = 1;
   const nid = (p) => p + idn++;
   const mkTrack = (name, kind, o = {}) => ({ id: nid('t'), name, kind, volume: 0, pan: 0, mute: false, solo: false, armed: false, clips: [], ...o });
   const mkClip = (name, start, length) => ({ id: nid('c'), name, start, length, offset: 0 });
 
-  const LEN = 232; // 3:52
+  const LEN = demo.has('largo') ? 300 : 232; // 5:00 o 3:52
   const originals = () => [
     mkTrack('Voz', 'original', { clips: [mkClip('Voz original', 0, LEN)] }),
     mkTrack('Piano', 'original', { pan: 0.2, volume: -2, clips: [mkClip('Piano', 0, LEN)] }),
     mkTrack('Batería', 'original', { pan: -0.1, volume: -1.5, clips: [mkClip('Batería', 14, LEN - 14)] }),
   ];
-  const miVoz = mkTrack('Mi voz', 'mine', { volume: -3.5, armed: true, clips: demo === 'vacio' ? [] : [
+  const miVoz = mkTrack('Mi voz', 'mine', { volume: -3.5, armed: true, clips: demo.has('vacio') ? [] : [
     mkClip('Verso 1 · T2', 14, 38), mkClip('Coro 1 · T3', 52, 34), mkClip('Verso 2 · T1', 86, 36)] });
   const miGuit = mkTrack('Mi guitarra', 'mine', { volume: -5, pan: -0.3, clips: [
     mkClip('Guitarra · T2', 0, 122), mkClip('Guitarra · T1', 122, 64)] });
 
   let tracks;
-  if (demo === 'vacio') tracks = [miVoz];
+  if (demo.has('vacio')) tracks = [miVoz];
   else { const o = originals(); tracks = [o[0], miVoz, miGuit, o[1], o[2]]; }
+  if (demo.has('largo')) ['Bajo', 'Coros', 'Cuerdas', 'Mi bajo', 'Teclado', 'Mis coros', 'Percusión'].forEach((n, i) => tracks.push(i % 2
+    ? mkTrack(n, 'mine', { clips: [0, 1, 2, 3, 4].map((k) => mkClip(n + ' · T' + (k + 1), k * 60, 57)) })
+    : mkTrack(n, 'original', { clips: [mkClip(n, 0, LEN)] })));
 
   const st = {
     session: { name: 'Cover · Luz de mayo', folder: 'C:\\Users\\pc\\Music\\Room 99\\Luz de mayo' },
     length: LEN,
     transport: { playing: false, recording: false, position: 78.4, looping: true, loopStart: 52, loopEnd: 86 },
     tracks,
-    inputs: ['Mixer 1', 'Mixer 2', 'Mixer 1 + 2 (estéreo)', 'Micrófono de la laptop'],
-    currentInput: 'Mixer 1',
+    inputs: ['Entrada 1', 'Entrada 2', 'Entradas 1 + 2', 'Micrófono de la laptop (Realtek High Definition Audio)'],
+    currentInput: 'Entrada 1',
     singMode: true,
     device: { name: 'Mixer USB', type: 'ASIO', sampleRate: 48000, bufferSize: 128, latencyMs: 9.8 },
   };
@@ -122,16 +126,16 @@ export function createMock(emit) {
     const v = chain(miVoz.id);
     for (const t of ['eq', 'compressor', 'chorus', 'delay', 'reverb']) v.push(mkPedal(t));
     v[2].enabled = false;
-    if (demo !== 'vacio') {
+    if (!demo.has('vacio')) {
       const g = chain(miGuit.id);
       g.push(mkPedal('vst3:RoomAmpSim'), mkPedal('delay'));
     }
   }
 
   const T = st.transport;
-  if (demo === 'play') T.playing = true;
+  if (demo.has('play')) T.playing = true;
   let recStart = 0;
-  if (demo === 'rec') { T.looping = false; T.position = 122; recStart = 122; T.recording = true; T.playing = true; }
+  if (demo.has('rec')) { T.looping = false; T.position = 122; recStart = 122; T.recording = true; T.playing = true; }
 
   const findTrack = (id) => st.tracks.find((t) => t.id === id);
   function findClip(id) {
