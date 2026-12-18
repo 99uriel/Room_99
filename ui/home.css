@@ -64,7 +64,7 @@
 .hm-bic{display:grid;place-items:center;width:54px;height:54px;margin:0 auto 12px;border-radius:50%;background:var(--ochre);color:var(--night)}
 .hm-bic.del{background:var(--heath);color:var(--cream)}
 .hm-bic svg{width:26px;height:26px}
-.hm-box h4{font:400 22px var(--cooper);color:var(--tx);margin-bottom:12px}
+.hm-box h4{font:400 22px var(--cooper);color:var(--tx);margin-bottom:18px}
 .hm-who{padding:10px 12px;border-radius:10px;background:var(--p2);border:1px solid var(--line);margin-bottom:12px}
 .hm-who b{display:block;font:400 18px var(--cooper);color:var(--cream);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hm-who small{font:13px var(--book);color:var(--mu)}

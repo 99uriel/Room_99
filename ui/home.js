@@ -79,9 +79,7 @@ export function initHome({ onState }) {
     const n = card.dataset.name, when = card.querySelector('small').textContent;
     dlgCard = card; card.classList.add('focus');
     dlg.innerHTML = kind === 'delete' ? `
-      <form class="hm-box"><div class="hm-bic del">${TRASH}</div><h4>¿Borrar este proyecto?</h4>
-        <div class="hm-who"><b>${esc(n)}</b><small>${esc(when)}</small></div>
-        <p>Se va a la Papelera de reciclaje de Windows con sus grabaciones. Desde ahí lo puedes recuperar.</p>
+      <form class="hm-box"><h4>Borrar este proyecto</h4>
         <div class="hm-btns"><button type="button" class="btn" data-x>Cancelar</button><button class="btn danger">Borrar</button></div></form>` : `
       <form class="hm-box"><div class="hm-bic">${PENCIL}</div><h4>Renombrar proyecto</h4>
         <div class="hm-who"><b>${esc(n)}</b><small>${esc(when)}</small></div>
