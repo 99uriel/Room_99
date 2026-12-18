@@ -1,0 +1,4 @@
+build/
+.datos/
+sesiones/
+third_party/Microsoft.Web.WebView2.*/

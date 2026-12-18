@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Fusión v4</title>
+<style>
+:root{--bg:#f1e7da;--p1:#fcf8f2;--p2:#f6eee3;--p3:#efe2d1;--line:#e3d3c0;--tx:#3a271c;--mu:#8e7663;--dim:#b29b85;--moc:#6b4430;--cin:#b3652f;--car:#c9935a;--orig:#c4a98e;--rec:#c8442e}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1440px;height:900px;overflow:hidden;background:var(--bg);color:var(--tx);font:13px/1.3 "Segoe UI Variable Text","Segoe UI",sans-serif;display:grid;grid-template-rows:54px 84px 1fr 234px}
+.num{font-family:Bahnschrift,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+svg{display:block}
+.top{display:flex;align-items:center;gap:26px;padding:0 22px;background:var(--p1);border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:10px;font:600 20px Bahnschrift,sans-serif;color:var(--moc)}
+.bean{width:14px;height:19px;border-radius:50%;background:var(--moc);transform:rotate(28deg);position:relative}
+.bean:after{content:"";position:absolute;left:6px;top:2px;width:2px;height:15px;border-radius:2px;background:var(--p1);transform:rotate(14deg)}
+.ttl b{display:block;font-size:14px;font-weight:600}
+.ttl span{font-size:11px;color:var(--mu)}
+.top .r{margin-left:auto;display:flex;gap:10px;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 14px;border-radius:16px;background:var(--p1);border:1px solid var(--line);font-size:12px;white-space:nowrap}
+.chip.q{color:var(--mu)}
+.led{width:8px;height:8px;border-radius:50%;background:var(--cin);box-shadow:0 0 0 3px rgba(179,101,47,.18)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:34px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--p1);color:var(--tx);font:600 12.5px "Segoe UI",sans-serif;white-space:nowrap}
+.btn.pri{background:var(--moc);border-color:var(--moc);color:var(--p1)}
+/* barra de transporte */
+.tp{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 22px;background:var(--p1);border-bottom:1px solid var(--line);box-shadow:0 6px 16px rgba(107,68,48,.05);position:relative;z-index:6}
+.deck{display:flex;align-items:center;gap:20px;padding:6px 12px 6px 6px;border-radius:26px;background:linear-gradient(180deg,#fffcf7,#f2e6d6);border:1px solid #e3d3c0;box-shadow:inset 0 1px 0 #fff,0 10px 24px rgba(107,68,48,.10)}
+.scr{width:212px;height:58px;border-radius:20px;background:linear-gradient(180deg,#4b3022,#36231a);box-shadow:inset 0 2px 7px rgba(0,0,0,.45),inset 0 -1px 0 rgba(255,255,255,.06);padding:7px 18px;display:flex;flex-direction:column;justify-content:center}
+.scr .t{display:flex;align-items:baseline;font-family:"Segoe UI Variable Display","Segoe UI",sans-serif;font-variant-numeric:tabular-nums;color:#f6dcb2;text-shadow:0 0 14px rgba(246,190,120,.28)}
+.scr .t b{font-size:31px;font-weight:600;letter-spacing:.5px;line-height:1}
+.scr .t i{font-style:normal;font-size:19px;font-weight:600;color:#de9c5f;margin-left:1px}
+.scr .t span{margin-left:auto;font-size:12.5px;color:#a98466;font-weight:500;text-shadow:none}
+.scr small{display:flex;align-items:center;gap:7px;margin-top:5px;font-size:9.5px;font-weight:600;letter-spacing:1.6px;color:#de9c5f}
+.scr small:before{content:"";width:6px;height:6px;border-radius:50%;background:#ec955c;box-shadow:0 0 7px #ec955c}
+.btns{display:flex;align-items:center;gap:12px}
+.tb{position:relative;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;color:#6b4430;background:radial-gradient(circle at 35% 28%,#fffefb,#ecddc9 78%);border:1px solid #dfcbb3;box-shadow:0 4px 10px rgba(107,68,48,.16),inset 0 1px 0 #fff,inset 0 -2px 4px rgba(107,68,48,.08)}
+.tb svg{width:20px;height:20px}
+.tb.play{width:58px;height:58px;color:#fbe7cc;background:radial-gradient(circle at 35% 28%,#8f5f44,#5a3524 74%);border-color:#4c2e20;box-shadow:0 8px 18px rgba(91,54,37,.35),inset 0 1px 0 rgba(255,255,255,.2)}
+.tb.play svg{width:25px;height:25px;margin-left:3px}
+.tb.rec{width:58px;height:58px}
+.tb.rec i{width:28px;height:28px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#f68d71,#c8442e 72%);box-shadow:0 0 0 5px rgba(200,68,46,.10),0 0 14px rgba(200,68,46,.45)}
+.tb.on{color:#b3652f}
+.tb.on:after{content:"";position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:#ec955c;box-shadow:0 0 6px #ec955c}
+.deck2{justify-self:end;gap:16px;padding:6px 6px 6px 16px}
+.cant{display:flex;align-items:center;gap:11px}
+.cant b{display:block;font-size:12.5px;font-weight:600}
+.cant small{font-size:10.5px;color:var(--mu)}
+.tg{position:relative;width:46px;height:26px;border-radius:13px;background:linear-gradient(180deg,#c06d35,#a5551f);box-shadow:inset 0 2px 5px rgba(0,0,0,.28),0 1px 0 #fff}
+.tg i{position:absolute;right:3px;top:3px;width:20px;height:20px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fffefb,#ecddc9);box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.tg:after{content:"";position:absolute;left:10px;top:10px;width:6px;height:6px;border-radius:50%;background:#ffd9a8;box-shadow:0 0 7px #ffb26b}
+.scr2{width:200px;padding:8px 15px}
+.mtop{display:flex;justify-content:space-between;align-items:baseline;font-size:9px;letter-spacing:1.4px;color:#de9c5f;font-weight:600}
+.mtop b{font:600 15px "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:0;color:#f6dcb2;font-variant-numeric:tabular-nums}
+.segs{display:flex;gap:2px;margin-top:7px}
+.segs span{flex:1;height:10px;border-radius:2px;background:#5a3d2d}
+.segs span.a{background:#efcf9f;box-shadow:0 0 5px rgba(239,207,159,.35)}
+.segs span.b{background:#e39a58;box-shadow:0 0 5px rgba(227,154,88,.45)}
+.segs span.r{background:#4d2b22;box-shadow:inset 0 0 0 1px rgba(232,90,60,.55)}
+/* pistas */
+.arr{display:flex;flex-direction:column;min-width:0;min-height:0}
+.rr{display:grid;grid-template-columns:264px 1fr;height:48px;border-bottom:1px solid #dccab5;background:var(--p1);flex:none}
+.rr .hs{display:flex;align-items:center;justify-content:space-between;padding:0 14px 0 18px;border-right:1px solid var(--line);color:var(--mu);font-size:10.5px;letter-spacing:1.5px}
+.plus{width:26px;height:26px;border-radius:8px;background:var(--p3);display:grid;place-items:center;color:var(--cin);font-size:16px}
+.ruler{position:relative}
+.sec{position:absolute;top:5px;height:21px;border-radius:11px;padding:0 10px;font-size:11px;line-height:21px;background:var(--p3);color:var(--mu);white-space:nowrap;overflow:hidden}
+.sec.loop{background:var(--moc);color:var(--p1);font-weight:600}
+.tick{position:absolute;bottom:3px;font-size:10px;color:var(--dim);padding-left:4px;border-left:1px solid var(--line);height:13px;line-height:13px}
+.rows{flex:1;display:flex;flex-direction:column;gap:4px;padding-top:4px;position:relative;min-height:0;background:#e2d2be}
+.ov{position:absolute;top:-21px;bottom:0;left:264px;right:0;pointer-events:none;z-index:5}
+.loopr{position:absolute;top:21px;bottom:0;background:rgba(179,101,47,.06);border-left:1.5px dashed rgba(179,101,47,.5);border-right:1.5px dashed rgba(179,101,47,.5)}
+.ph{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--cin)}
+.ph:before{content:"";position:absolute;top:0;left:-6px;border-left:7px solid transparent;border-right:7px solid transparent;border-top:9px solid var(--cin)}
+.trk{display:grid;grid-template-columns:264px 1fr;flex:none;box-shadow:0 1px 0 rgba(255,255,255,.6) inset}
+.th{position:relative;display:grid;grid-template-columns:1fr auto auto;align-items:center;column-gap:10px;padding:8px 12px 8px 20px;background:var(--p1);border-right:1px solid #dccab5}
+.th:before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:#d6c1a8}
+.mine .th:before{background:var(--car)}
+.trk.sel .th{background:#f5e7d5}
+.trk.sel .th:before{background:var(--cin);width:6px}
+.info{display:flex;flex-direction:column;gap:5px;min-width:0}
+.nm{display:flex;align-items:center;gap:8px}
+.nm b{font-size:13.5px;font-weight:600;white-space:nowrap}
+.o .nm b{font-weight:500;color:#6e5646}
+.otag{align-self:flex-start;font-size:9px;letter-spacing:1.3px;color:var(--mu);background:var(--p3);border-radius:5px;padding:2px 6px}
+.arm{width:12px;height:12px;border-radius:50%;border:2px solid var(--rec);flex:none}
+.arm.on{background:var(--rec);box-shadow:0 0 0 3px rgba(200,68,46,.18)}
+.sub{font-size:11px;color:var(--mu);white-space:nowrap}
+.vrow{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--mu)}
+.vol{flex:1;height:6px;border-radius:3px;background:var(--p3);position:relative;box-shadow:inset 0 1px 2px rgba(107,68,48,.15)}
+.vol div{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:linear-gradient(90deg,var(--car),var(--cin))}
+.vol div:after{content:"";position:absolute;right:-7px;top:-5px;width:15px;height:15px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fffefb,#ecddc9);box-shadow:0 1px 4px rgba(0,0,0,.28)}
+.ms2{display:flex;flex-direction:column;gap:4px}
+.ms2 i{font-style:normal;width:28px;height:21px;border-radius:7px;display:grid;place-items:center;font-size:10px;font-weight:700;color:#7d6553;background:linear-gradient(180deg,#fffdf9,#efe3d3);border:1px solid #dfcbb3;box-shadow:0 1px 2px rgba(107,68,48,.12),inset 0 1px 0 #fff}
+.pan3{position:relative;width:46px;height:46px;flex:none}
+.pan3 svg{position:absolute;inset:0;overflow:visible}
+.pan3 .tk{fill:none;stroke:#e4d3bd;stroke-width:3;stroke-linecap:round}
+.pan3 .fl{fill:none;stroke:var(--cin);stroke-width:3;stroke-linecap:round}
+.pan3 .ctr{stroke:var(--moc);stroke-width:1.6;stroke-linecap:round}
+.pan3 .lr{font:700 7.5px "Segoe UI",sans-serif;fill:#a48a75;text-anchor:middle}
+.pan3 .val{font:600 8.5px Bahnschrift,sans-serif;fill:var(--tx);text-anchor:middle}
+.pan3 i{position:absolute;left:10px;top:8px;width:26px;height:26px;border-radius:50%;background:radial-gradient(circle at 38% 30%,#fffaf2,#dcc6aa);box-shadow:0 1px 3px rgba(0,0,0,.22);border:1px solid rgba(0,0,0,.08)}
+.pan3 i:after{content:"";position:absolute;left:50%;top:3px;width:2px;height:8px;margin-left:-1px;border-radius:1px;background:var(--moc);transform-origin:1px 10px;transform:rotate(var(--a))}
+.lane{position:relative;background:var(--p2)}
+.trk:nth-child(odd) .lane{background:#f3eadf}
+.clip{position:absolute;top:6px;bottom:6px;border-radius:9px;overflow:hidden;background:rgba(107,68,48,.07);border:1px solid rgba(107,68,48,.2)}
+.clip .cn{position:absolute;left:8px;top:3px;font-size:10px;color:var(--moc);font-weight:600;z-index:1;white-space:nowrap}
+.clip canvas{position:absolute;left:3px;top:17px;width:calc(100% - 6px);height:calc(100% - 21px)}
+.clip.nolab canvas{top:3px;height:calc(100% - 6px)}
+.clip.o{background:rgba(196,169,142,.16);border-color:rgba(196,169,142,.35)}
+.clip.s{border:1.5px solid var(--cin);background:rgba(179,101,47,.10);box-shadow:0 0 0 3px rgba(179,101,47,.10)}
+.clip.s .cn{color:var(--cin)}
+.hint{position:absolute;left:8px;bottom:5px;z-index:2;font-size:10px;font-weight:600;color:var(--p1);background:var(--cin);border-radius:8px;padding:1px 7px}
+.todo{position:absolute;top:6px;bottom:6px;border:1.5px dashed #dcc8b1;border-radius:9px;background:repeating-linear-gradient(135deg,transparent 0 9px,rgba(107,68,48,.03) 9px 18px);display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:12px}
+/* pedalera */
+.board{position:relative;background:linear-gradient(180deg,#eadcc9,#e1cdb4);border-top:1px solid #d8c3a9;padding:12px 22px 14px;display:flex;flex-direction:column;gap:10px}
+.bh{display:flex;align-items:center;gap:12px}
+.bh small{font-size:10px;letter-spacing:1.5px;color:var(--mu)}
+.bh b{font-size:15px;font-weight:600}
+.preset{height:30px;padding:0 13px;border-radius:15px;background:rgba(252,248,242,.8);border:1px solid #d8c3a9;display:flex;align-items:center;gap:9px;font-size:12px;color:var(--moc);font-weight:600}
+.bh .r2{margin-left:auto;display:flex;gap:8px}
+.bh .btn{height:32px;background:rgba(252,248,242,.82);border-color:#d8c3a9}
+.peds{position:relative;display:flex;align-items:stretch;gap:18px;height:166px}
+.cable{position:absolute;left:-14px;right:230px;top:82px;height:4px;border-radius:2px;background:#9c7b5c;opacity:.6}
+.jack{position:absolute;left:-22px;top:77px;width:14px;height:14px;border-radius:50%;background:#9c7b5c;box-shadow:inset 0 0 0 4px #e6d6c1}
+.ped{position:relative;z-index:1;width:150px;flex:none;border-radius:18px;padding:11px 13px 10px;display:flex;flex-direction:column;align-items:center;box-shadow:0 10px 18px rgba(74,47,33,.18),inset 0 1px 0 rgba(255,255,255,.35)}
+.pn{align-self:stretch;display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:700;letter-spacing:.3px}
+.pn em{font-style:normal;font-size:9.5px;font-weight:600;width:17px;height:17px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.08)}
+.dk .pn em{background:rgba(255,255,255,.14)}
+.pled{margin-left:auto;width:9px;height:9px;border-radius:50%;background:#ff9a52;box-shadow:0 0 8px #ff9a52}
+.pled.off{background:rgba(0,0,0,.22);box-shadow:none}
+.pk{display:flex;gap:12px;margin-top:9px}
+.kw{display:flex;flex-direction:column;align-items:center;gap:3px}
+.kw small{font-size:10px;opacity:.78}
+.kw b{font-size:11px;font-weight:600}
+.kn{width:36px;height:36px;border-radius:50%;position:relative;background:radial-gradient(circle at 38% 30%,#fffaf2,#dcc6aa);box-shadow:0 2px 5px rgba(0,0,0,.18);border:1px solid rgba(0,0,0,.08)}
+.kn:after{content:"";position:absolute;left:50%;top:4px;width:3px;height:10px;margin-left:-1.5px;border-radius:2px;background:var(--moc);transform-origin:1.5px 14px;transform:rotate(var(--a,0deg))}
+.dk .kn{background:radial-gradient(circle at 38% 30%,#6a4a37,#2b1b13)}
+.dk .kn:after{background:#f3d9b5}
+.fs{margin-top:auto;width:28px;height:28px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#f4f0ea,#a9a29a);border:3px solid rgba(0,0,0,.12)}
+.addp{position:relative;z-index:1;width:60px;flex:none;border-radius:18px;border:2px dashed #c9b093;display:grid;place-items:center;color:var(--cin);font-size:24px;background:rgba(252,248,242,.35)}
+.outb{position:relative;z-index:1;margin-left:auto;width:236px;flex:none;border-radius:18px;background:rgba(252,248,242,.85);border:1px solid #d8c3a9;padding:12px 16px;display:flex;flex-direction:column;gap:9px}
+.outb .cap{font-size:10px;letter-spacing:1.5px;color:var(--mu)}
+.orow{display:flex;justify-content:space-between;align-items:center;font-size:12px}
+.orow b{font-weight:600}
+.outb .vol{flex:none;background:#e7d7c3}
+.omtr{height:10px;border-radius:5px;background:#e7d7c3;overflow:hidden;position:relative;margin-top:auto}
+.omtr div{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,#d9b48a 0,var(--cin) 160px,var(--rec) 204px);background-size:204px 100%}
+</style>
+<link rel="stylesheet" href="tema-d.css"></head>
+<body>
+<header class="top">
+  <div class="logo"><span class="bean"></span>capas</div>
+  <div class="ttl"><b>Cover · Luz de mayo</b><span>Guardado hace 1 min</span></div>
+  <div class="r">
+    <span class="chip"><span class="led"></span>Mixer · canal 1 (SM58)</span>
+    <span class="chip q num">Latencia 9.8 ms</span>
+    <span class="btn">Asistente</span>
+    <span class="btn pri">Exportar WAV</span>
+  </div>
+</header>
+
+<section class="tp">
+  <div></div>
+  <div class="deck">
+    <div class="scr"><div class="t"><b>1:18</b><i>.4</i><span>/ 3:52</span></div><small>CORO 1 · BUCLE · PASADA 3</small></div>
+    <div class="btns">
+      <span class="tb"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="2.6" height="14" rx="1.3"/><path d="M19 6.3v11.4a1 1 0 0 1-1.56.83l-8.1-5.7a1 1 0 0 1 0-1.66l8.1-5.7A1 1 0 0 1 19 6.3z"/></svg></span>
+      <span class="tb play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.6v12.8a1.1 1.1 0 0 0 1.66.95l10.3-6.4a1.1 1.1 0 0 0 0-1.9L9.66 4.65A1.1 1.1 0 0 0 8 5.6z"/></svg></span>
+      <span class="tb rec"><i></i></span>
+      <span class="tb on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5V10a3.5 3.5 0 0 1 3.5-3.5H19"/><path d="M16 3.5l3 3-3 3"/><path d="M20 12.5V14a3.5 3.5 0 0 1-3.5 3.5H5"/><path d="M8 20.5l-3-3 3-3"/></svg></span>
+    </div>
+  </div>
+  <div class="deck deck2">
+    <div class="cant"><span class="tg"><i></i></span><div><b>Modo cantar</b><small>voz directa + reverb</small></div></div>
+    <div class="scr scr2">
+      <div class="mtop"><span>ENTRADA · MIXER 1</span><b>-8 dB</b></div>
+      <div class="segs"><span class="a"></span><span class="a"></span><span class="a"></span><span class="a"></span><span class="a"></span><span class="a"></span><span class="a"></span><span class="a"></span><span class="a"></span><span class="a"></span><span class="a"></span><span class="a"></span><span class="a"></span><span class="a"></span><span class="a"></span><span class="a"></span><span class="b"></span><span></span><span class="b"></span><span></span><span></span><span class="r"></span><span class="r"></span><span class="r"></span></div>
+    </div>
+  </div>
+</section>
+
+<section class="arr">
+  <div class="rr">
+    <div class="hs">PISTAS<span class="plus">+</span></div>
+    <div class="ruler">
+      <div class="sec" style="left:0;width:calc(6.03% - 4px)">Intro</div>
+      <div class="sec" style="left:6.03%;width:calc(16.38% - 4px)">Verso 1</div>
+      <div class="sec loop" style="left:22.41%;width:calc(14.66% - 4px)">Coro 1 · bucle</div>
+      <div class="sec" style="left:37.07%;width:calc(15.52% - 4px)">Verso 2</div>
+      <div class="sec" style="left:52.59%;width:calc(14.65% - 4px)">Coro 2</div>
+      <div class="sec" style="left:67.24%;width:calc(12.93% - 4px)">Puente</div>
+      <div class="sec" style="left:80.17%;width:calc(19.83% - 4px)">Coro final</div>
+      <span class="tick num" style="left:0">0:00</span><span class="tick num" style="left:12.93%">0:30</span><span class="tick num" style="left:25.86%">1:00</span><span class="tick num" style="left:38.79%">1:30</span><span class="tick num" style="left:51.72%">2:00</span><span class="tick num" style="left:64.66%">2:30</span><span class="tick num" style="left:77.59%">3:00</span><span class="tick num" style="left:90.52%">3:30</span>
+    </div>
+  </div>
+  <div class="rows">
+    <div class="ov"><div class="loopr" style="left:22.41%;width:14.66%"></div><div class="ph" style="left:33.6%"></div></div>
+
+    <div class="trk o" style="height:64px">
+      <div class="th">
+        <div class="info"><div class="nm"><b>Voz</b></div><span class="otag">ORIGINAL</span></div>
+        <span class="pan3"><svg viewBox="0 0 46 46" width="46" height="46"><path class="tk" d="M9.57,34.43 A19,19 0 1 1 36.43,34.43"/><line class="ctr" x1="23" y1="0" x2="23" y2="4.5"/><text class="lr" x="7" y="45">L</text><text class="val" x="23" y="45">C</text><text class="lr" x="39" y="45">R</text></svg><i style="--a:0deg"></i></span>
+        <div class="ms2"><i>M</i><i>S</i></div>
+      </div>
+      <div class="lane"><div class="clip o nolab" style="left:0;width:100%"><canvas class="wave" data-seed="5" data-color="#6A7568" data-step="3" data-ph="22" data-gaps="0,0.06;0.2,0.225;0.37,0.382;0.51,0.53;0.66,0.676;0.79,0.81;0.975,1"></canvas></div></div>
+    </div>
+
+    <div class="trk mine sel" style="height:106px">
+      <div class="th">
+        <div class="info"><div class="nm"><span class="arm on"></span><b>Mi voz</b></div><span class="sub">Toma 3 de 4 · Mixer 1</span><div class="vrow"><div class="vol"><div style="width:64%"></div></div><span class="num">−3.5 dB</span></div></div>
+        <span class="pan3"><svg viewBox="0 0 46 46" width="46" height="46"><path class="tk" d="M9.57,34.43 A19,19 0 1 1 36.43,34.43"/><line class="ctr" x1="23" y1="0" x2="23" y2="4.5"/><text class="lr" x="7" y="45">L</text><text class="val" x="23" y="45">C</text><text class="lr" x="39" y="45">R</text></svg><i style="--a:0deg"></i></span>
+        <div class="ms2"><i>M</i><i>S</i></div>
+      </div>
+      <div class="lane">
+        <div class="clip" style="left:6.03%;width:calc(16.38% - 3px)"><span class="cn">Verso 1 · T2</span><canvas class="wave" data-seed="21" data-color="#c88a48" data-ph="7" data-round="1" data-gaps="0.44,0.5"></canvas></div>
+        <div class="clip s" style="left:22.41%;width:calc(14.66% - 3px)"><span class="cn">Coro 1 · T3</span><span class="hint num">+12 ms</span><canvas class="wave" data-seed="22" data-color="#f0c07f" data-ph="6" data-round="1" data-gaps="0.48,0.53"></canvas></div>
+        <div class="clip" style="left:37.07%;width:calc(15.52% - 3px)"><span class="cn">Verso 2 · T1</span><canvas class="wave" data-seed="23" data-color="#c88a48" data-ph="7" data-round="1" data-gaps="0.46,0.52"></canvas></div>
+        <div class="todo" style="left:52.59%;width:calc(47.41% - 6px)">Sin grabar · Coro 2, Puente y Coro final</div>
+      </div>
+    </div>
+
+    <div class="trk mine" style="height:98px">
+      <div class="th">
+        <div class="info"><div class="nm"><span class="arm"></span><b>Mi guitarra</b></div><span class="sub">Toma 2 · MK300</span><div class="vrow"><div class="vol"><div style="width:58%"></div></div><span class="num">−5.0 dB</span></div></div>
+        <span class="pan3"><svg viewBox="0 0 46 46" width="46" height="46"><path class="tk" d="M9.57,34.43 A19,19 0 1 1 36.43,34.43"/><path class="fl" d="M23,2 A19,19 0 0 0 10.66,6.55"/><line class="ctr" x1="23" y1="0" x2="23" y2="4.5"/><text class="lr" x="7" y="45">L</text><text class="val" x="23" y="45">L30</text><text class="lr" x="39" y="45">R</text></svg><i style="--a:-40.5deg"></i></span>
+        <div class="ms2"><i>M</i><i>S</i></div>
+      </div>
+      <div class="lane">
+        <div class="clip" style="left:0;width:calc(52.59% - 3px)"><span class="cn">Guitarra · T2</span><canvas class="wave" data-seed="31" data-color="#c88a48" data-ph="30" data-step="2"></canvas></div>
+        <div class="clip" style="left:52.59%;width:calc(27.58% - 3px)"><span class="cn">Guitarra · T1</span><canvas class="wave" data-seed="32" data-color="#c88a48" data-ph="18" data-step="2"></canvas></div>
+        <div class="todo" style="left:80.17%;width:calc(19.83% - 6px)">Sin grabar</div>
+      </div>
+    </div>
+
+    <div class="trk o" style="height:64px">
+      <div class="th">
+        <div class="info"><div class="nm"><b>Piano</b></div><span class="otag">ORIGINAL</span></div>
+        <span class="pan3"><svg viewBox="0 0 46 46" width="46" height="46"><path class="tk" d="M9.57,34.43 A19,19 0 1 1 36.43,34.43"/><path class="fl" d="M23,2 A19,19 0 0 1 31.63,4.07"/><line class="ctr" x1="23" y1="0" x2="23" y2="4.5"/><text class="lr" x="7" y="45">L</text><text class="val" x="23" y="45">R20</text><text class="lr" x="39" y="45">R</text></svg><i style="--a:27deg"></i></span>
+        <div class="ms2"><i>M</i><i>S</i></div>
+      </div>
+      <div class="lane"><div class="clip o nolab" style="left:0;width:100%"><canvas class="wave" data-seed="41" data-color="#6A7568" data-ph="12" data-step="2"></canvas></div></div>
+    </div>
+    <div class="trk o" style="height:64px">
+      <div class="th">
+        <div class="info"><div class="nm"><b>Bajo</b></div><span class="otag">ORIGINAL</span></div>
+        <span class="pan3"><svg viewBox="0 0 46 46" width="46" height="46"><path class="tk" d="M9.57,34.43 A19,19 0 1 1 36.43,34.43"/><line class="ctr" x1="23" y1="0" x2="23" y2="4.5"/><text class="lr" x="7" y="45">L</text><text class="val" x="23" y="45">C</text><text class="lr" x="39" y="45">R</text></svg><i style="--a:0deg"></i></span>
+        <div class="ms2"><i>M</i><i>S</i></div>
+      </div>
+      <div class="lane"><div class="clip o nolab" style="left:6.03%;width:93.97%"><canvas class="wave" data-seed="51" data-color="#6A7568" data-ph="40" data-step="2"></canvas></div></div>
+    </div>
+    <div class="trk o" style="height:64px">
+      <div class="th">
+        <div class="info"><div class="nm"><b>Batería</b></div><span class="otag">ORIGINAL</span></div>
+        <span class="pan3"><svg viewBox="0 0 46 46" width="46" height="46"><path class="tk" d="M9.57,34.43 A19,19 0 1 1 36.43,34.43"/><path class="fl" d="M23,2 A19,19 0 0 0 18.57,2.53"/><line class="ctr" x1="23" y1="0" x2="23" y2="4.5"/><text class="lr" x="7" y="45">L</text><text class="val" x="23" y="45">L10</text><text class="lr" x="39" y="45">R</text></svg><i style="--a:-13.5deg"></i></span>
+        <div class="ms2"><i>M</i><i>S</i></div>
+      </div>
+      <div class="lane"><div class="clip o nolab" style="left:6.03%;width:93.97%"><canvas class="wave" data-seed="61" data-color="#6A7568" data-ph="70" data-step="2" data-amp="1"></canvas></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="board">
+  <div class="bh"><small>CADENA DE</small><b>Mi voz</b><span class="preset">Voz · SM58 ▾</span><div class="r2"><span class="btn">Guardar cadena</span></div></div>
+  <div class="peds">
+    <span class="jack"></span><div class="cable"></div>
+    <div class="ped" style="background:#ead7b7;color:#59150E"><div class="pn"><em>1</em>EQ<span class="pled"></span></div><div class="pk"><div class="kw"><span class="kn" style="--a:-110deg"></span><small>Corte</small><b class="num">90 Hz</b></div><div class="kw"><span class="kn" style="--a:30deg"></span><small>Brillo</small><b class="num">+2 dB</b></div></div><span class="fs"></span></div>
+    <div class="ped" style="background:#6A7568;color:#08080A"><div class="pn"><em>2</em>Puerta<span class="pled"></span></div><div class="pk"><div class="kw"><span class="kn" style="--a:-70deg"></span><small>Umbral</small><b class="num">−48 dB</b></div><div class="kw"><span class="kn" style="--a:-20deg"></span><small>Cierre</small><b class="num">120 ms</b></div></div><span class="fs"></span></div>
+    <div class="ped" style="background:#BB7935;color:#59150E"><div class="pn"><em>3</em>Compresor<span class="pled"></span></div><div class="pk"><div class="kw"><span class="kn" style="--a:-35deg"></span><small>Umbral</small><b class="num">−18 dB</b></div><div class="kw"><span class="kn" style="--a:15deg"></span><small>Ratio</small><b class="num">3:1</b></div></div><span class="fs"></span></div>
+    <div class="ped dk" style="background:#59150E;color:#f0c48a"><div class="pn"><em>4</em>Chorus<span class="pled off"></span></div><div class="pk"><div class="kw"><span class="kn" style="--a:-100deg"></span><small>Mezcla</small><b class="num">12 %</b></div><div class="kw"><span class="kn" style="--a:-60deg"></span><small>Velocidad</small><b class="num">0.8 Hz</b></div></div><span class="fs"></span></div>
+    <div class="ped dk" style="background:#3a2a21;color:#a9b5a5"><div class="pn"><em>5</em>Delay<span class="pled"></span></div><div class="pk"><div class="kw"><span class="kn" style="--a:-40deg"></span><small>Tiempo</small><b class="num">1/8</b></div><div class="kw"><span class="kn" style="--a:-85deg"></span><small>Mezcla</small><b class="num">18 %</b></div></div><span class="fs"></span></div>
+    <div class="ped dk" style="background:#08080A;color:#BB7935"><div class="pn"><em>6</em>Reverb<span class="pled"></span></div><div class="pk"><div class="kw"><span class="kn" style="--a:0deg"></span><small>Plate</small><b class="num">1.8 s</b></div><div class="kw"><span class="kn" style="--a:-80deg"></span><small>Mezcla</small><b class="num">22 %</b></div></div><span class="fs"></span></div>
+    <div class="addp">+</div>
+    <div class="outb">
+      <span class="cap">SALIDA DE LA PISTA</span>
+      <div class="orow"><span>Volumen</span><b class="num">−3.5 dB</b></div>
+      <div class="vol"><div style="width:64%"></div></div>
+      <div class="orow"><span>Paneo</span><span class="pan3"><svg viewBox="0 0 46 46" width="46" height="46"><path class="tk" d="M9.57,34.43 A19,19 0 1 1 36.43,34.43"/><line class="ctr" x1="23" y1="0" x2="23" y2="4.5"/><text class="lr" x="7" y="45">L</text><text class="val" x="23" y="45">C</text><text class="lr" x="39" y="45">R</text></svg><i style="--a:0deg"></i></span></div>
+      <div class="omtr"><div style="width:70%"></div></div>
+    </div>
+  </div>
+</section>
+<script src="wave.js"></script>
+</body></html>

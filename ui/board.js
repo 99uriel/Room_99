@@ -1,0 +1,234 @@
+// Pedalera: cadena de pedales de la pista elegida + "Salida de la pista".
+
+import { call } from './bridge.js';
+import { store, trackById } from './store.js';
+import { $, esc, clamp, fmtDb, dbToPos, panHtml, setPan, startDrag, sendLatest, hasNext, openMenu, menuIsFor, closeMenu, toast } from './kit.js';
+
+const board = $('#board');
+let pedals = [];          // Pedal[] de la pista mostrada
+let pedalsFor = null;     // id de esa pista
+let req = 0;
+let meterL = null, meterR = null;
+
+// crema, Willow, Ochre, Heath, Oil claro, Night (en ese orden, cíclico)
+const COLORS = [
+  { bg: '#ead7b7', fg: '#59150E', dk: false },
+  { bg: '#6A7568', fg: '#08080A', dk: false },
+  { bg: '#BB7935', fg: '#59150E', dk: false },
+  { bg: '#59150E', fg: '#f0c48a', dk: true },
+  { bg: '#3a2a21', fg: '#a9b5a5', dk: true },
+  { bg: '#08080A', fg: '#BB7935', dk: true },
+];
+const knobDeg = (v) => (-135 + 270 * clamp(+v || 0, 0, 1)).toFixed(1);
+
+export function renderBoard() {
+  const t = trackById(store.selTrack);
+  meterL = meterR = null;
+  if (!t) {
+    board.innerHTML = '<div class="bh"><small>CADENA DE</small><b>—</b></div>' +
+      '<div class="peds"><div class="nopeds">Elige una pista para ver su cadena de pedales.</div></div>';
+    pedals = []; pedalsFor = null;
+    return;
+  }
+  board.innerHTML = `<div class="bh"><small>CADENA DE</small><b id="chainName">${esc(t.name)}</b><span class="hint" id="chainHint"></span></div>
+<div class="peds">
+  <span class="jack"></span><div class="cable"></div>
+  <div class="pscroll" id="pscroll"></div>
+  <div class="outb" data-tid="${esc(t.id)}">
+    <span class="cap">SALIDA DE LA PISTA</span>
+    <div class="orow"><span>Volumen</span><b class="num vt">${fmtDb(t.volume)}</b></div>
+    <div class="vol" title="Volumen · doble clic = 0 dB"><div style="width:${(dbToPos(t.volume) * 100).toFixed(2)}%"></div></div>
+    <div class="orow"><span>Paneo</span><span class="pan3" title="Paneo · arrastra arriba o abajo · doble clic = centro">${panHtml()}</span></div>
+    <div class="omtr" title="Nivel de salida (L / R)"><div><i class="ml"></i></div><div><i class="mr"></i></div></div>
+  </div>
+</div>`;
+  setPan(board.querySelector('.outb .pan3'), t.pan);
+  meterL = board.querySelector('.omtr .ml');
+  meterR = board.querySelector('.omtr .mr');
+  if (pedalsFor !== t.id) pedals = [];
+  drawPedals();
+  loadPedals(t.id);
+}
+
+function loadPedals(tid) {
+  const my = ++req;
+  call('getPedals', tid).then((list) => {
+    if (my !== req || store.selTrack !== tid) return;
+    pedals = Array.isArray(list) ? list : [];
+    pedalsFor = tid;
+    drawPedals();
+  }).catch(() => {});
+}
+
+function setPedals(tid, list) {
+  if (store.selTrack !== tid || !Array.isArray(list)) return;
+  pedals = list;
+  pedalsFor = tid;
+  drawPedals();
+}
+
+function pedalHtml(p, i) {
+  const c = COLORS[i % COLORS.length];
+  const k = (p.params || []).slice(0, 3);
+  const knobs = k.length
+    ? `<div class="pk${k.length > 2 ? ' k3' : ''}">${k.map((prm) =>
+      `<div class="kw" data-param="${esc(prm.id)}"><span class="kn" style="--a:${knobDeg(prm.value)}deg" title="${esc(prm.name)} · arrastra arriba o abajo"></span>` +
+      `<small>${esc(prm.name)}</small><b class="num">${esc(prm.text)}</b></div>`).join('')}</div>`
+    : `<div class="vst">${p.isExternal ? 'VST3<br>doble clic<br>para abrir' : ''}</div>`;
+  return `<div class="ped${c.dk ? ' dk' : ''}${p.enabled ? '' : ' off'}${p.isExternal ? ' ext' : ''}" data-pid="${esc(p.id)}" ` +
+    `style="background:${c.bg};color:${c.fg}"${p.isExternal ? ' title="Doble clic para abrir la ventana del plugin"' : ''}>` +
+    `<div class="pn" draggable="true" title="Arrastra para cambiar el orden"><em>${i + 1}</em><span class="pname">${esc(p.name)}</span><span class="pled${p.enabled ? '' : ' off'}"></span></div>` +
+    `${knobs}<button class="fs" title="${p.enabled ? 'Apagar' : 'Encender'} pedal"></button><button class="px" title="Quitar pedal">×</button></div>`;
+}
+
+function drawPedals() {
+  const ps = $('#pscroll');
+  if (!ps) return;
+  const scroll = ps.scrollLeft;
+  ps.innerHTML = pedals.map(pedalHtml).join('') +
+    '<button class="addp" id="addPedal" title="Agregar pedal">+</button>' +
+    (pedals.length ? '' : '<div class="nopeds">Sin pedales todavía · toca + para agregar uno</div>');
+  ps.scrollLeft = scroll;
+  const hint = $('#chainHint');
+  if (hint) hint.textContent = pedals.some((p) => p.isExternal) ? 'Doble clic en un pedal VST3 para abrir su ventana' : '';
+}
+
+export function updateChainName() {
+  const t = trackById(store.selTrack);
+  const b = $('#chainName');
+  if (t && b) b.textContent = t.name;
+}
+
+// medidor de salida (0..1 por canal); usa transform para no recalcular el layout
+export function setOutMeter(l, r) {
+  if (meterL) meterL.style.transform = `scaleX(${(1 - l).toFixed(3)})`;
+  if (meterR) meterR.style.transform = `scaleX(${(1 - r).toFixed(3)})`;
+}
+
+const pedalOf = (el) => {
+  const ped = el.closest('.ped');
+  return ped ? pedals.find((p) => p.id === ped.dataset.pid) : null;
+};
+
+// perillas: arrastre vertical
+board.addEventListener('pointerdown', (ev) => {
+  const kn = ev.target.closest('.kn');
+  if (!kn) return;
+  const p = pedalOf(kn);
+  const kw = kn.closest('.kw');
+  const prm = p && p.params.find((x) => x.id === kw.dataset.param);
+  if (!prm) return;
+  ev.preventDefault();
+  const tid = store.selTrack, pid = p.id, v0 = prm.value;
+  startDrag({ button: ev.button, currentTarget: kn, pointerId: ev.pointerId, clientX: ev.clientX, clientY: ev.clientY },
+    (dx, dy, e) => {
+      const fine = e.shiftKey ? 600 : 150;
+      const v = clamp(v0 - dy / fine, 0, 1);
+      prm.value = v;
+      kn.style.setProperty('--a', knobDeg(v) + 'deg');
+      const key = `pp:${pid}:${prm.id}`;
+      sendLatest(key, () => call('setPedalParam', tid, pid, prm.id, v).then((res) => {
+        if (!res || !Array.isArray(res.params)) return;
+        const np = res.params.find((x) => x.id === prm.id);
+        if (!np) return;
+        prm.text = np.text;
+        if (!hasNext(key)) prm.value = np.value;
+        const b = kw.querySelector('b');
+        if (b) b.textContent = np.text;
+      }));
+    }, null);
+});
+
+board.addEventListener('click', (ev) => {
+  const t = trackById(store.selTrack);
+  if (!t) return;
+  const tid = t.id;
+  if (ev.target.closest('#addPedal')) { openPicker(ev.target.closest('#addPedal'), tid); return; }
+  const fs = ev.target.closest('.fs');
+  if (fs) {
+    const p = pedalOf(fs);
+    if (!p) return;
+    p.enabled = !p.enabled;
+    const ped = fs.closest('.ped');
+    ped.classList.toggle('off', !p.enabled);
+    ped.querySelector('.pled').classList.toggle('off', !p.enabled);
+    call('setPedalEnabled', tid, p.id, p.enabled).then((list) => setPedals(tid, list));
+    return;
+  }
+  const px = ev.target.closest('.px');
+  if (px) {
+    const p = pedalOf(px);
+    if (p) call('removePedal', tid, p.id).then((list) => setPedals(tid, list));
+  }
+});
+
+board.addEventListener('dblclick', (ev) => {
+  if (ev.target.closest('.kn, .fs, .px')) return;
+  const p = pedalOf(ev.target);
+  if (p && p.isExternal) call('openPedalEditor', store.selTrack, p.id);
+});
+
+// selector de pedales
+function openPicker(btn, tid) {
+  if (menuIsFor(btn)) { closeMenu(); return; }
+  call('getAvailablePedals').then((list) => showPicker(btn, tid, list || [], false));
+}
+function showPicker(btn, tid, list, scanning) {
+  const add = (type) => call('addPedal', tid, type).then((l) => {
+    setPedals(tid, l);
+    const ps = $('#pscroll');
+    if (ps) ps.scrollLeft = ps.scrollWidth;
+  }).catch(() => toast('No se pudo agregar el pedal', 'error'));
+  const internos = list.filter((p) => p.category !== 'vst3');
+  const vst = list.filter((p) => p.category === 'vst3');
+  const items = [{ head: 'PEDALES DE ROOM 99' }, ...internos.map((p) => ({ label: p.name, onClick: () => add(p.type) })), { head: 'PLUGINS VST3' }];
+  if (vst.length) items.push(...vst.map((p) => ({ label: p.name, sub: 'VST3', onClick: () => add(p.type) })));
+  else items.push({ text: 'Todavía no hay plugins. Búscalos abajo.' });
+  items.push({ sep: true });
+  items.push({
+    label: scanning ? 'Buscando plugins… (puede tardar)' : 'Buscar plugins VST3', act: true, disabled: scanning, keepOpen: true,
+    onClick: () => {
+      showPicker(btn, tid, list, true);
+      call('scanPlugins').then((res) => {
+        const found = (res || []).filter((p) => p.category === 'vst3').length;
+        toast(found === 1 ? 'Se encontró 1 plugin VST3' : `Se encontraron ${found} plugins VST3`);
+        if (menuIsFor(btn)) showPicker(btn, tid, res || list, false);
+      }).catch(() => toast('No se pudieron buscar plugins', 'error'));
+    },
+  });
+  openMenu(btn, items, { prefer: 'above' });
+}
+
+// reordenar arrastrando por el nombre
+let dragPid = null;
+board.addEventListener('dragstart', (ev) => {
+  const pn = ev.target.closest && ev.target.closest('.pn');
+  if (!pn) return;
+  const ped = pn.closest('.ped');
+  dragPid = ped.dataset.pid;
+  ev.dataTransfer.effectAllowed = 'move';
+  ev.dataTransfer.setData('text/plain', dragPid);
+  try { ev.dataTransfer.setDragImage(ped, 75, 20); } catch (_) { /* nada */ }
+  ped.classList.add('dragging');
+});
+board.addEventListener('dragover', (ev) => {
+  if (!dragPid) return;
+  const ped = ev.target.closest('.ped');
+  for (const el of board.querySelectorAll('.ped.drop')) if (el !== ped) el.classList.remove('drop');
+  if (!ped || ped.dataset.pid === dragPid) return;
+  ev.preventDefault();
+  ped.classList.add('drop');
+});
+board.addEventListener('drop', (ev) => {
+  if (!dragPid) return;
+  const ped = ev.target.closest('.ped');
+  ev.preventDefault();
+  const tid = store.selTrack, pid = dragPid;
+  const idx = ped ? pedals.findIndex((p) => p.id === ped.dataset.pid) : -1;
+  if (idx >= 0 && ped.dataset.pid !== pid) call('movePedal', tid, pid, idx).then((list) => setPedals(tid, list));
+});
+board.addEventListener('dragend', () => {
+  dragPid = null;
+  for (const el of board.querySelectorAll('.ped.drop, .ped.dragging')) el.classList.remove('drop', 'dragging');
+});
+

@@ -1,0 +1,209 @@
+#include "MainComponent.h"
+#include "Pedals.h"
+#include "BuildPaths.h"
+
+namespace
+{
+    using Args = juce::Array<juce::var>;
+    using Completion = juce::WebBrowserComponent::NativeFunctionCompletion;
+
+    juce::var argAt (const Args& args, int index)
+    {
+        return juce::isPositiveAndBelow (index, args.size()) ? args.getReference (index) : juce::var();
+    }
+
+    juce::String mimeTypeFor (const juce::String& extension)
+    {
+        static const std::map<juce::String, juce::String> types {
+            { ".html", "text/html" },          { ".css",  "text/css" },
+            { ".js",   "text/javascript" },    { ".mjs",  "text/javascript" },
+            { ".json", "application/json" },   { ".svg",  "image/svg+xml" },
+            { ".png",  "image/png" },          { ".jpg",  "image/jpeg" },
+            { ".woff2", "font/woff2" },        { ".ttf",  "font/ttf" },
+            { ".ico",  "image/x-icon" } };
+
+        auto it = types.find (extension.toLowerCase());
+        return it != types.end() ? it->second : juce::String ("application/octet-stream");
+    }
+
+    juce::File findUiFolder()
+    {
+        // Development: straight from the source tree, so the UI can change without recompiling.
+        juce::File dev (ROOM99_UI_DIR);
+
+        if (dev.getChildFile ("index.html").existsAsFile())
+            return dev;
+
+        // Packaged: a "ui" folder next to the executable.
+        return juce::File::getSpecialLocation (juce::File::currentExecutableFile)
+                 .getParentDirectory().getChildFile ("ui");
+    }
+}
+
+//==============================================================================
+MainComponent::MainComponent()
+    : uiFolder (findUiFolder())
+{
+    session = std::make_unique<Session> ([this] (const juce::Identifier& id, const juce::var& v) { emitToUi (id, v); });
+
+    browser = std::make_unique<Browser> (createBrowserOptions());
+    addAndMakeVisible (*browser);
+    browser->goToURL (Browser::getResourceProviderRoot());
+
+    setSize (1440, 900);
+}
+
+MainComponent::~MainComponent()
+{
+    // The browser calls into the session, so it goes first.
+    browser = nullptr;
+    session = nullptr;
+}
+
+void MainComponent::resized()
+{
+    if (browser != nullptr)
+        browser->setBounds (getLocalBounds());
+}
+
+bool MainComponent::canQuit()
+{
+    if (session != nullptr && session->isExporting())
+    {
+        session->toast (juce::String::fromUTF8 ("Espera a que termine la exportación para cerrar."));
+        return false;
+    }
+
+    return true;
+}
+
+void MainComponent::emitToUi (const juce::Identifier& eventId, const juce::var& payload)
+{
+    if (browser != nullptr)
+        browser->emitEventIfBrowserIsVisible (eventId, payload);
+}
+
+//==============================================================================
+std::optional<MainComponent::Browser::Resource> MainComponent::getResource (const juce::String& url) const
+{
+    auto path = juce::URL::removeEscapeChars (url.upToFirstOccurrenceOf ("?", false, false)
+                                                 .upToFirstOccurrenceOf ("#", false, false))
+                    .trimCharactersAtStart ("/");
+
+    if (path.isEmpty())
+        path = "index.html";
+
+    auto file = uiFolder.getChildFile (path);
+
+    if (! file.existsAsFile() || ! file.isAChildOf (uiFolder))
+        return std::nullopt;
+
+    juce::MemoryBlock data;
+
+    if (! file.loadFileAsData (data))
+        return std::nullopt;
+
+    std::vector<std::byte> bytes (data.getSize());
+    std::memcpy (bytes.data(), data.getData(), data.getSize());
+
+    return Browser::Resource { std::move (bytes), mimeTypeFor (file.getFileExtension()) };
+}
+
+//==============================================================================
+MainComponent::Browser::Options MainComponent::createBrowserOptions()
+{
+    auto& s = *session;
+
+    // Runs fn with the track named by the first argument, or completes with void if it's gone.
+    auto withTrack = [&s] (const Args& args, Completion& done, auto&& fn)
+    {
+        if (auto t = s.findTrack (argAt (args, 0).toString()))
+            done (fn (*t));
+        else
+            done (juce::var());
+    };
+
+    auto webView2 = Browser::Options::WinWebView2{}
+                        .withUserDataFolder (juce::File (ROOM99_DATA_DIR).getChildFile ("webview2"))
+                        .withBackgroundColour (juce::Colour (0xff08080a))
+                        .withStatusBarDisabled();
+
+    return Browser::Options{}
+        .withBackend (Browser::Options::Backend::webview2)
+        .withWinWebView2Options (webView2)
+        .withNativeIntegrationEnabled()
+        .withKeepPageLoadedWhenBrowserIsHidden()
+        .withResourceProvider ([this] (const juce::String& url) { return getResource (url); })
+
+        // Session
+        .withNativeFunction ("getState", [&s] (const Args&, Completion done) { done (s.getState()); })
+        .withNativeFunction ("transport", [&s] (const Args& a, Completion done)
+        {
+            done (s.transport (argAt (a, 0).toString(), argAt (a, 1), argAt (a, 2), argAt (a, 3)));
+        })
+        .withNativeFunction ("setTrack", [&s] (const Args& a, Completion done)
+        {
+            done (s.setTrack (argAt (a, 0).toString(), argAt (a, 1).toString(), argAt (a, 2)));
+        })
+        .withNativeFunction ("addTrack", [&s] (const Args& a, Completion done) { done (s.addTrack (argAt (a, 0).toString())); })
+        .withNativeFunction ("removeTrack", [&s] (const Args& a, Completion done) { done (s.removeTrack (argAt (a, 0).toString())); })
+        .withNativeFunction ("importOriginals", [&s] (const Args&, Completion done) { s.importOriginals (std::move (done)); })
+        .withNativeFunction ("getPeaks", [&s] (const Args& a, Completion done)
+        {
+            s.getPeaks (argAt (a, 0).toString(), (int) argAt (a, 1), std::move (done));
+        })
+        .withNativeFunction ("setInput", [&s] (const Args& a, Completion done) { done (s.setInput (argAt (a, 0).toString())); })
+        .withNativeFunction ("setSingMode", [&s] (const Args& a, Completion done) { done (s.setSingMode ((bool) argAt (a, 0))); })
+        .withNativeFunction ("audioSettings", [&s] (const Args&, Completion done) { s.showAudioSettings(); done (juce::var()); })
+        .withNativeFunction ("exportWav", [&s] (const Args&, Completion done) { s.exportWav (std::move (done)); })
+        .withNativeFunction ("reloadUi", [this] (const Args&, Completion done)
+        {
+            done (juce::var());
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
+            {
+                if (safe != nullptr && safe->browser != nullptr)
+                    safe->browser->refresh();
+            });
+        })
+
+        // Pedals (effects chain of a track)
+        .withNativeFunction ("getPedals", [withTrack] (const Args& a, Completion done)
+        {
+            withTrack (a, done, [] (te::AudioTrack& t) { return room99::pedals::list (t); });
+        })
+        .withNativeFunction ("getAvailablePedals", [&s] (const Args&, Completion done)
+        {
+            done (room99::pedals::available (s.getEngine()));
+        })
+        .withNativeFunction ("addPedal", [withTrack, &s] (const Args& a, Completion done)
+        {
+            withTrack (a, done, [&] (te::AudioTrack& t) { auto r = room99::pedals::add (t, argAt (a, 1).toString()); s.save(); return r; });
+        })
+        .withNativeFunction ("setPedalParam", [withTrack] (const Args& a, Completion done)
+        {
+            withTrack (a, done, [&] (te::AudioTrack& t)
+            {
+                return room99::pedals::setParam (t, argAt (a, 1).toString(), argAt (a, 2).toString(), (double) argAt (a, 3));
+            });
+        })
+        .withNativeFunction ("setPedalEnabled", [withTrack] (const Args& a, Completion done)
+        {
+            withTrack (a, done, [&] (te::AudioTrack& t) { return room99::pedals::setEnabled (t, argAt (a, 1).toString(), (bool) argAt (a, 2)); });
+        })
+        .withNativeFunction ("removePedal", [withTrack] (const Args& a, Completion done)
+        {
+            withTrack (a, done, [&] (te::AudioTrack& t) { return room99::pedals::remove (t, argAt (a, 1).toString()); });
+        })
+        .withNativeFunction ("movePedal", [withTrack] (const Args& a, Completion done)
+        {
+            withTrack (a, done, [&] (te::AudioTrack& t) { return room99::pedals::move (t, argAt (a, 1).toString(), (int) argAt (a, 2)); });
+        })
+        .withNativeFunction ("openPedalEditor", [withTrack] (const Args& a, Completion done)
+        {
+            withTrack (a, done, [&] (te::AudioTrack& t) { room99::pedals::openEditor (t, argAt (a, 1).toString()); return juce::var(); });
+        })
+        .withNativeFunction ("scanPlugins", [&s] (const Args&, Completion done)
+        {
+            room99::pedals::scanVst3 (s.getEngine(), std::move (done));
+        });
+}

@@ -1,0 +1,404 @@
+// Regla, pistas, clips con forma de onda, bucle y cabezal.
+
+import { call } from './bridge.js';
+import { store, hooks, trackById, clipById } from './store.js';
+import { $, esc, clamp, fmtTime, fmtDb, dbToPos, panHtml, setPan, startDrag, openMenu, menuIsFor, closeMenu, toast } from './kit.js';
+import { setTrackProp } from './controls.js';
+
+const rows = $('#rows'), rin = $('#rin'), ruler = $('#ruler'), ticksEl = $('#ticks');
+const pill = $('#loopPill'), lstrip = $('#lstrip'), rph = $('#rph'), btnPlus = $('#btnPlus');
+let ph = null, loopr = null, recEl = null;
+let laneW = 1;
+const peakCache = new Map();   // "clipId|largo|offset" -> { n, data, pending }
+
+const H_MINE = 96, H_ORIG = 76;
+const COL_ORIG = '#6A7568', COL_MINE = '#c88a48', COL_SEL = '#f0c07f';
+
+const lengthOf = () => Math.max(1, store.state?.length || 60);
+
+// ── medidas (solo al cambiar de tamaño o al reconstruir) ──
+export function measure() {
+  const sbw = rows.offsetWidth - rows.clientWidth;
+  document.documentElement.style.setProperty('--sbw', sbw + 'px');
+  laneW = ruler.clientWidth || 1;
+}
+
+// ── regla ──
+export function renderRuler() {
+  const L = lengthOf();
+  const maxTicks = Math.max(2, Math.min(12, Math.floor(laneW / 80)));
+  const steps = [5, 10, 15, 30, 60, 120, 300, 600];
+  const step = steps.find((s) => L / s <= maxTicks) || 600;
+  let html = '';
+  for (let s = 0; s < L; s += step) {
+    const p = (s / L) * 100;
+    if (p > 97) break;
+    html += `<span class="tick" style="left:${p.toFixed(3)}%">${fmtTime(s)}</span>`;
+  }
+  ticksEl.innerHTML = html;
+}
+
+// ── pistas ──
+function subText(t) {
+  const n = t.clips.length;
+  const tomas = n === 0 ? 'Sin tomas' : n === 1 ? '1 toma' : n + ' tomas';
+  return t.armed ? `${tomas} · ${store.state.currentInput || 'sin entrada'}` : tomas;
+}
+
+function clipHtml(c, t, L) {
+  const o = t.kind !== 'mine';
+  const left = (clamp(c.start, 0, L) / L) * 100;
+  const w = (clamp(c.length, 0, L) / L) * 100;
+  const s = c.id === store.selClip;
+  return `<div class="clip${o ? ' o nolab' : ''}${s ? ' s' : ''}" data-cid="${esc(c.id)}" title="${esc(c.name)}" ` +
+    `style="left:${left.toFixed(4)}%;width:calc(${w.toFixed(4)}% - 3px)">${o ? '' : `<span class="cn">${esc(c.name)}</span>`}<canvas></canvas></div>`;
+}
+
+function trackHtml(t, L) {
+  const mine = t.kind === 'mine';
+  const sel = t.id === store.selTrack;
+  const clips = t.clips.map((c) => clipHtml(c, t, L)).join('');
+  const todo = mine && !t.clips.length ? `<div class="todo">${t.armed ? 'Lista para grabar · presiona R' : 'Sin grabar todavía'}</div>` : '';
+  return `<div class="trk ${mine ? 'mine' : 'o'}${sel ? ' sel' : ''}" data-tid="${esc(t.id)}" style="height:${mine ? H_MINE : H_ORIG}px">
+  <div class="th">
+    <div class="info">
+      <div class="nm">${mine ? `<button class="arm${t.armed ? ' on' : ''}" data-act="arm" title="${t.armed ? 'Pista armada: R graba aquí' : 'Armar para grabar'}"></button>` : ''}<b class="tname" title="Doble clic para renombrar">${esc(t.name)}</b></div>
+      ${mine ? `<span class="sub">${esc(subText(t))}</span>` : '<span class="otag">ORIGINAL</span>'}
+      <div class="vrow"><div class="vol" title="Volumen · doble clic = 0 dB"><div style="width:${(dbToPos(t.volume) * 100).toFixed(2)}%"></div></div><span class="num vt">${fmtDb(t.volume)}</span></div>
+    </div>
+    <span class="pan3" title="Paneo · arrastra arriba o abajo · doble clic = centro">${panHtml()}</span>
+    <div class="ms2"><button class="msb m${t.mute ? ' on' : ''}" data-act="mute" title="Silenciar">M</button><button class="msb s${t.solo ? ' on' : ''}" data-act="solo" title="Solo">S</button></div>
+  </div>
+  <div class="lane">${clips}${todo}</div>
+</div>`;
+}
+
+const IMPORT_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg>';
+
+export function renderTracks() {
+  const st = store.state;
+  const L = lengthOf();
+  const scroll = rows.scrollTop;
+  let html = '';
+  if (!st.tracks.some((t) => t.kind === 'original')) {
+    html += `<div class="emptyrow"><div class="empty"><span class="ei">${IMPORT_ICON}</span><div><b>Importa la canción original</b>` +
+      `<span>Elige las pistas separadas de la canción (voz, piano, batería…) para grabar tus capas encima.</span></div>` +
+      `<button class="btn pri" data-act="import">Importar pistas</button></div></div>`;
+  }
+  for (const t of st.tracks) html += trackHtml(t, L);
+  html += '<div class="ov"><div class="loopr" hidden></div><div class="ph"></div></div>';
+  rin.innerHTML = html;
+  ph = rin.querySelector('.ph');
+  loopr = rin.querySelector('.loopr');
+  recEl = null;
+  for (const el of rin.querySelectorAll('.trk')) setPan(el.querySelector('.pan3'), trackById(el.dataset.tid).pan);
+  rows.scrollTop = scroll;
+  measure();
+  updateQuiet();
+  drawWaves();
+  updateLoop(true);
+  updatePlayhead(store.tick.position, true);
+  updateRecClip();
+}
+
+// pistas apagadas por mute o porque otra está en solo
+export function updateQuiet() {
+  const tracks = store.state.tracks;
+  const anySolo = tracks.some((t) => t.solo);
+  for (const el of rin.querySelectorAll('.trk')) {
+    const t = trackById(el.dataset.tid);
+    el.classList.toggle('quiet', !!t && (t.mute || (anySolo && !t.solo)));
+  }
+}
+
+export function markSelection() {
+  for (const el of rin.querySelectorAll('.trk')) el.classList.toggle('sel', el.dataset.tid === store.selTrack);
+}
+
+// ── formas de onda ──
+const peakKey = (c) => `${c.id}|${c.length}|${c.offset || 0}`;
+
+export function drawWaves(only) {
+  const items = [];
+  const list = only ? only.map((id) => rin.querySelector(`.clip[data-cid="${CSS.escape(id)}"]`)).filter(Boolean)
+    : rin.querySelectorAll('.clip[data-cid]');
+  for (const el of list) {
+    const cv = el.querySelector('canvas');
+    if (cv) items.push({ el, cv, w: cv.clientWidth, h: cv.clientHeight });   // primero todas las lecturas
+  }
+  for (const it of items) drawOne(it);
+}
+
+function drawOne({ el, cv, w, h }) {
+  const found = clipById(el.dataset.cid);
+  if (!found || w < 2 || h < 2) return;
+  const { clip, track } = found;
+  const key = peakKey(clip);
+  const need = Math.max(4, Math.round(w / 3));
+  let e = peakCache.get(key);
+  if (!e || (!e.pending && e.n < need * 0.8)) {
+    e = { n: need, data: e ? e.data : null, pending: true };
+    peakCache.set(key, e);
+    const entry = e;
+    call('getPeaks', clip.id, need).then((data) => {
+      entry.pending = false;
+      if (Array.isArray(data)) { entry.data = data; entry.n = need; }
+      drawWaves([clip.id]);
+    }).catch(() => { entry.pending = false; });
+  }
+  const color = track.kind !== 'mine' ? COL_ORIG : clip.id === store.selClip ? COL_SEL : COL_MINE;
+  paint(cv, w, h, e.data, color);
+}
+
+function paint(cv, w, h, data, color) {
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(w * dpr));
+  cv.height = Math.max(1, Math.round(h * dpr));
+  const x = cv.getContext('2d');
+  x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  x.fillStyle = color;
+  if (!data || !data.length) {
+    x.globalAlpha = 0.35;
+    x.fillRect(0, h / 2 - 0.5, w, 1);
+    return;
+  }
+  const step = 3, bar = 2, bars = Math.floor(w / step), n = data.length;
+  x.beginPath();
+  for (let i = 0; i < bars; i++) {
+    const i0 = Math.floor((i * n) / bars), i1 = Math.max(i0 + 1, Math.floor(((i + 1) * n) / bars));
+    let v = 0;
+    for (let k = i0; k < i1 && k < n; k++) if (data[k] > v) v = data[k];
+    const bh = Math.max(0.6, clamp(v, 0, 1) * (h / 2));
+    if (x.roundRect) x.roundRect(i * step, h / 2 - bh, bar, bh * 2, 1);
+    else x.rect(i * step, h / 2 - bh, bar, bh * 2);
+  }
+  x.fill();
+}
+
+// ── cabezal, bucle y toma en curso (los llama cada tick; no reconstruyen nada) ──
+let lastX = null;
+export function updatePlayhead(pos, force) {
+  const x = Math.round(clamp((pos || 0) / lengthOf(), 0, 1) * laneW * 2) / 2;
+  if (!force && x === lastX) return;
+  lastX = x;
+  const tr = `translateX(${x}px)`;
+  rph.style.transform = tr;
+  if (ph) ph.style.transform = tr;
+}
+
+let lastLoop = '';
+export function updateLoop(force) {
+  const t = store.tick, d = store.loopDrag, L = lengthOf();
+  const a = d ? d.a : +t.loopStart || 0, b = d ? d.b : +t.loopEnd || 0;
+  const on = d ? true : !!t.looping;
+  const valid = b - a >= 0.05;
+  const key = `${a.toFixed(2)}|${b.toFixed(2)}|${on}|${laneW}`;
+  if (!force && key === lastLoop) return;
+  lastLoop = key;
+  const l = (a / L) * 100, w = ((b - a) / L) * 100, px = ((b - a) / L) * laneW;
+  if (valid) {
+    pill.hidden = false;
+    pill.style.left = l.toFixed(4) + '%';
+    pill.style.width = `calc(${w.toFixed(4)}% - 2px)`;
+    pill.classList.toggle('loop', on);
+    pill.textContent = px > 150 ? `Bucle · ${fmtTime(a)} – ${fmtTime(b)}` : px > 54 ? 'Bucle' : '';
+    lstrip.textContent = '';
+  } else {
+    pill.hidden = true;
+    lstrip.textContent = 'Arrastra sobre la regla para marcar un bucle';
+  }
+  if (loopr) {
+    loopr.hidden = !(on && valid);
+    loopr.style.left = l.toFixed(4) + '%';
+    loopr.style.width = w.toFixed(4) + '%';
+  }
+}
+
+export function updateRecClip() {
+  const t = store.tick;
+  if (!t.recording || store.recStart == null || !store.state) {
+    if (recEl) { recEl.remove(); recEl = null; }
+    return;
+  }
+  const armed = store.state.tracks.find((x) => x.armed);
+  const lane = armed && rin.querySelector(`.trk[data-tid="${CSS.escape(armed.id)}"] .lane`);
+  if (!lane) return;
+  if (!recEl || recEl.parentNode !== lane) {
+    if (recEl) recEl.remove();
+    recEl = document.createElement('div');
+    recEl.className = 'clip recclip';
+    recEl.innerHTML = '<span class="cn">Grabando…</span>';
+    lane.appendChild(recEl);
+  }
+  const L = lengthOf(), a = store.recStart, b = Math.max(a, t.position);
+  recEl.style.left = ((a / L) * 100).toFixed(4) + '%';
+  recEl.style.width = (((b - a) / L) * 100).toFixed(4) + '%';
+}
+
+// ── interacción ──
+const secAt = (clientX) => {
+  const r = ruler.getBoundingClientRect();
+  return clamp((clientX - r.left) / r.width, 0, 1) * lengthOf();
+};
+const snap = (s) => Math.round(s * 10) / 10;
+
+// regla: clic = ir ahí · arrastrar = marcar bucle
+ruler.addEventListener('pointerdown', (ev) => {
+  if (ev.button !== 0 || !store.state) return;
+  const t0 = secAt(ev.clientX);
+  startDrag(ev, (dx, dy, e) => {
+    const t1 = secAt(e.clientX);
+    store.loopDrag = { a: Math.min(t0, t1), b: Math.max(t0, t1) };
+    updateLoop();
+  }, (moved) => {
+    const d = store.loopDrag;
+    store.loopDrag = null;
+    if (moved && d && d.b - d.a >= 0.5) {
+      const a = snap(d.a), b = snap(d.b);
+      Object.assign(store.tick, { looping: true, loopStart: a, loopEnd: b });
+      call('transport', 'loop', true, a, b).then(hooks.applyTransport);
+    } else if (!moved) hooks.seek(snap(t0));
+    updateLoop(true);
+  });
+});
+
+function selectClip(id) {
+  const prev = store.selClip;
+  if (prev === id) return;
+  store.selClip = id;
+  for (const el of rin.querySelectorAll('.clip.s')) el.classList.remove('s');
+  if (id) rin.querySelector(`.clip[data-cid="${CSS.escape(id)}"]`)?.classList.add('s');
+  drawWaves([prev, id].filter(Boolean));
+}
+
+rin.addEventListener('click', (ev) => {
+  const actEl = ev.target.closest('[data-act]');
+  const trk = ev.target.closest('.trk');
+  const id = trk && trk.dataset.tid;
+  if (actEl) {
+    const act = actEl.dataset.act;
+    if (act === 'import') { importOriginals(); return; }
+    const t = trackById(id);
+    if (!t) return;
+    if (act === 'mute') setTrackProp(id, 'mute', !t.mute);
+    else if (act === 'solo') setTrackProp(id, 'solo', !t.solo);
+    else if (act === 'arm') setTrackProp(id, 'arm', !t.armed);
+    return;
+  }
+  const clipEl = ev.target.closest('.clip[data-cid]');
+  if (clipEl) {
+    selectClip(clipEl.dataset.cid);
+    hooks.selectTrack(id);
+    return;
+  }
+  if (ev.target.closest('.th') || ev.target.closest('.emptyrow')) return;
+  // espacio vacío de un carril (o debajo de las pistas): ir a ese punto
+  if (ev.clientX >= ruler.getBoundingClientRect().left) {
+    selectClip(null);
+    hooks.seek(snap(secAt(ev.clientX)));
+  }
+});
+
+// elegir pista al tocar su encabezado
+rin.addEventListener('pointerdown', (ev) => {
+  const th = ev.target.closest('.th');
+  if (th) hooks.selectTrack(th.closest('.trk').dataset.tid);
+});
+
+rin.addEventListener('dblclick', (ev) => {
+  const b = ev.target.closest('.tname');
+  if (b) startRename(b.closest('.trk').dataset.tid);
+});
+
+rin.addEventListener('contextmenu', (ev) => {
+  const th = ev.target.closest('.th');
+  if (!th) return;
+  ev.preventDefault();
+  const id = th.closest('.trk').dataset.tid;
+  const t = trackById(id);
+  if (!t) return;
+  hooks.selectTrack(id);
+  const at = { x: ev.clientX, y: ev.clientY };
+  openMenu(th, [
+    { label: 'Renombrar', onClick: () => startRename(id) },
+    { sep: true },
+    { label: 'Eliminar pista…', danger: true, onClick: () => openMenu(th, [
+      { text: `¿Eliminar «${t.name}»? Sus tomas salen de la sesión.` },
+      { label: 'Sí, eliminar', danger: true, onClick: () => call('removeTrack', id).then(hooks.applyState) },
+      { label: 'Cancelar' },
+    ], { at }) },
+  ], { at });
+});
+
+export function startRename(id) {
+  const trk = rin.querySelector(`.trk[data-tid="${CSS.escape(id)}"]`);
+  const b = trk && trk.querySelector('.tname');
+  const t = trackById(id);
+  if (!b || !t) return;
+  const inp = document.createElement('input');
+  inp.value = t.name;
+  inp.maxLength = 40;
+  inp.spellcheck = false;
+  b.replaceWith(inp);
+  store.editing = true;
+  inp.focus();
+  inp.select();
+  let done = false;
+  const finish = (commit) => {
+    if (done) return;
+    done = true;
+    store.editing = false;
+    const v = inp.value.trim();
+    const nb = document.createElement('b');
+    nb.className = 'tname';
+    nb.title = 'Doble clic para renombrar';
+    if (commit && v && v !== t.name) setTrackProp(id, 'name', v);
+    nb.textContent = trackById(id)?.name ?? v;
+    inp.replaceWith(nb);
+    hooks.flushPending();
+  };
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') finish(true);
+    else if (e.key === 'Escape') finish(false);
+  });
+  inp.addEventListener('blur', () => finish(true));
+}
+
+// botón + de PISTAS
+function importOriginals() {
+  call('importOriginals').then(hooks.applyState).catch(() => toast('No se pudieron importar las pistas', 'error'));
+}
+function addTrack() {
+  const before = new Set(store.state.tracks.map((t) => t.id));
+  call('addTrack', 'Pista nueva').then((st) => {
+    const nt = st && st.tracks && st.tracks.find((t) => !before.has(t.id));
+    if (nt) store.selTrack = nt.id;
+    hooks.applyState(st);
+    if (nt) {
+      rin.querySelector(`.trk[data-tid="${CSS.escape(nt.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+      startRename(nt.id);
+    }
+  });
+}
+btnPlus.addEventListener('click', () => {
+  if (menuIsFor(btnPlus)) { closeMenu(); return; }
+  openMenu(btnPlus, [
+    { label: 'Nueva pista para grabar', onClick: addTrack },
+    { label: 'Importar pistas originales', sub: 'stems', onClick: importOriginals },
+  ]);
+});
+
+// sub-textos cuando cambia el armado o la entrada
+export function refreshSubs() {
+  for (const el of rin.querySelectorAll('.trk.mine')) {
+    const t = trackById(el.dataset.tid);
+    if (!t) continue;
+    const sub = el.querySelector('.sub');
+    if (sub) sub.textContent = subText(t);
+    const arm = el.querySelector('.arm');
+    if (arm) { arm.classList.toggle('on', !!t.armed); arm.title = t.armed ? 'Pista armada: R graba aquí' : 'Armar para grabar'; }
+    const todo = el.querySelector('.todo');
+    if (todo) todo.textContent = t.armed ? 'Lista para grabar · presiona R' : 'Sin grabar todavía';
+  }
+}

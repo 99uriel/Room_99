@@ -1,0 +1,107 @@
+# Room 99 — contrato entre la interfaz (ui/) y el motor (source/)
+
+La app es C++ (JUCE 9 + Tracktion Engine) y muestra `ui/index.html` dentro de un WebView2.
+La interfaz habla con el motor solo por este contrato. Nada más se comparte.
+
+## Cómo se llama al motor desde JS
+
+El motor inyecta `window.__JUCE__`. Protocolo (igual al de la librería oficial de JUCE):
+
+```js
+// llamar una función nativa: devuelve una Promise con el resultado
+window.__JUCE__.backend.emitEvent("__juce__invoke", { name, params: [...args], resultId });
+// el resultado llega en el evento "__juce__complete" con { promiseId: resultId, result }
+window.__JUCE__.backend.addEventListener("__juce__complete", ({ promiseId, result }) => ...);
+// eventos que manda el motor
+window.__JUCE__.backend.addEventListener("tick", payload => ...);
+```
+
+`ui/bridge.js` envuelve esto en `call(name, ...args)` y `on(event, fn)`.
+Si `window.__JUCE__` no existe (página abierta en un navegador normal), `bridge.js` usa
+una simulación en memoria con el mismo contrato, para probar la interfaz sin el motor.
+
+## Funciones nativas (JS → C++). Todas devuelven Promise.
+
+| Nombre | Argumentos | Devuelve |
+|---|---|---|
+| `getState` | — | `State` |
+| `transport` | `action`, `a?`, `b?`, `c?` | `Transport` |
+| `setTrack` | `trackId`, `prop`, `value` | `Track` (con `"arm"` el motor además manda `"state"`, porque armar una pista desarma las demás) |
+| `addTrack` | `name` | `State` |
+| `removeTrack` | `trackId` | `State` |
+| `importOriginals` | — (abre el selector de archivos) | `State` |
+| `getPeaks` | `clipId`, `points` | `number[]` (0..1, uno por punto) |
+| `setInput` | `inputName` | `State` |
+| `setSingMode` | `bool` | `State` |
+| `audioSettings` | — (abre la ventana nativa de audio) | `null` |
+| `getPedals` | `trackId` | `Pedal[]` |
+| `getAvailablePedals` | — | `PedalType[]` |
+| `addPedal` | `trackId`, `type` | `Pedal[]` |
+| `setPedalParam` | `trackId`, `pedalId`, `paramId`, `value` (0..1 normalizado) | `Pedal` |
+| `setPedalEnabled` | `trackId`, `pedalId`, `bool` | `Pedal[]` |
+| `removePedal` | `trackId`, `pedalId` | `Pedal[]` |
+| `movePedal` | `trackId`, `pedalId`, `newIndex` | `Pedal[]` |
+| `openPedalEditor` | `trackId`, `pedalId` (ventana del VST3) | `null` |
+| `scanPlugins` | — (busca VST3 en las carpetas estándar; tarda) | `PedalType[]` |
+| `exportWav` | — (pide dónde guardar y mezcla toda la canción a WAV) | `ExportResult`, `null` si se canceló, o `{ error }` con el motivo en español |
+| `reloadUi` | — | `null` |
+
+Acciones de `transport`:
+- `"toggle"` play/stop · `"play"` · `"stop"`
+- `"record"`: si graba, para; si no, empieza a grabar en la pista armada
+- `"start"`: vuelve al inicio (o al inicio del bucle si el bucle está activo)
+- `"seek"`, `a` = segundos
+- `"loop"`, `a` = bool activo, `b`/`c` = inicio/fin en segundos (opcionales)
+
+Propiedades de `setTrack`: `"volume"` (dB, −60..+6), `"pan"` (−1 izq .. 0 centro .. +1 der),
+`"mute"` (bool), `"solo"` (bool), `"arm"` (bool; armar una pista desarma las demás y le asigna
+la entrada actual), `"name"` (texto).
+
+## Eventos (C++ → JS)
+
+- `"tick"` (30 veces por segundo):
+  `{ playing, recording, position, looping, loopStart, loopEnd, inputDb, outL, outR }`
+  (los niveles en dB, −100 = silencio)
+- `"state"`: un `State` completo, cuando cambia la estructura (terminó una grabación,
+  cambió el dispositivo, etc.)
+- `"toast"`: `{ message, kind }`, `kind` = `"info"` | `"error"`
+- `"exportProgress"`: `{ progress }` de 0 a 1 mientras se exporta
+
+## Tipos
+
+```ts
+State = {
+  session: { name: string, folder: string },
+  length: number,                 // segundos de la línea de tiempo (mínimo 60)
+  transport: Transport,
+  tracks: Track[],                // en orden de arriba a abajo
+  inputs: string[],               // entradas de audio disponibles, ej. "Mixer 1"
+  currentInput: string,
+  singMode: boolean,
+  device: { name, type, sampleRate, bufferSize, latencyMs }
+}
+Transport = { playing, recording, position, looping, loopStart, loopEnd }
+Track = {
+  id: string, name: string,
+  kind: "original" | "mine",      // original = pista importada de la canción; mine = tus grabaciones
+  volume: number, pan: number, mute: boolean, solo: boolean, armed: boolean,
+  clips: { id, name, start, length, offset }[]   // segundos
+}
+Pedal = {
+  id: string, type: string, name: string, enabled: boolean,
+  isExternal: boolean,            // true = VST3 (tiene ventana propia)
+  params: { id: string, name: string, value: number /*0..1*/, text: string /*"−18 dB"*/ }[]
+}
+PedalType = { type: string, name: string, category: "interno" | "vst3" }
+ExportResult = {
+  file: string,                   // ruta completa del WAV
+  seconds: number,                // duración
+  lufs: number,                   // sonoridad integrada (ITU-R BS.1770 / EBU R128), ej. -14.2
+  truePeak: number,               // pico real en dBTP, ej. -1.1
+  samplePeak: number              // pico de muestra en dBFS
+}
+```
+
+Tipos de pedal internos: `"eq"`, `"compressor"`, `"reverb"`, `"delay"`, `"chorus"`, `"phaser"`.
+Los VST3 usan `"vst3:<identificador>"` tal como los devuelve `getAvailablePedals`.
+`params` trae como máximo los 2 o 3 parámetros principales de cada pedal (los que van en perillas).

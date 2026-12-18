@@ -1,0 +1,106 @@
+/* D · Heath, Italy Ochre, Oil, Willow Grove, Night + Cooper Black */
+:root{--bg:#08080A;--p1:#261B15;--p2:#1b1411;--p3:#33251d;--line:#3a2b22;--tx:#f1e2cb;--mu:#a3a697;--dim:#6e665c;--moc:#BB7935;--cin:#BB7935;--car:#8f5a26;--orig:#6A7568;--rec:#c4472f;--heath:#59150E;--willow:#6A7568;--oil:#261B15;--night:#08080A;--ochre:#BB7935;--cream:#ecd8b8}
+body{font-family:"Franklin Gothic Book",sans-serif;font-size:13px}
+.num{font-family:Rockwell,serif}
+/* barra superior */
+.top{background:var(--night);border-bottom:1px solid #1a1411}
+.logo{font:400 25px "Cooper Black",serif;color:var(--ochre)}
+.bean{background:var(--ochre)}.bean:after{background:var(--night)}
+.ttl b{font:400 16px "Cooper Black",serif;color:var(--tx)}
+.ttl span{color:var(--mu)}
+.chip{background:#16110e;border-color:#2e231c;color:var(--tx);font-size:13px}.chip.q{color:var(--mu)}
+.led{background:#8d9b89;box-shadow:0 0 0 3px rgba(106,117,104,.3)}
+.btn{font:400 13.5px "Franklin Gothic Medium",sans-serif;background:var(--willow);border-color:var(--willow);color:var(--night)}
+.btn.pri{background:var(--ochre);border-color:var(--ochre);color:var(--heath)}
+/* transporte */
+.tp{background:var(--oil);border-bottom:1px solid #120d0a;box-shadow:0 8px 18px rgba(0,0,0,.4)}
+.deck{background:linear-gradient(180deg,#33251d,#211812);border:1px solid #47362a;box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 10px 24px rgba(0,0,0,.45)}
+.scr{background:var(--night);box-shadow:inset 0 2px 8px rgba(0,0,0,.8),inset 0 0 0 1px rgba(255,255,255,.04)}
+.scr .t{font-family:"Cooper Black",serif;color:var(--cream);text-shadow:0 0 14px rgba(187,121,53,.3)}
+.scr .t b{font-weight:400;font-size:32px;letter-spacing:0}
+.scr .t i{font-weight:400;font-size:20px;color:var(--ochre)}
+.scr .t span{font-family:Rockwell,serif;color:#8d8478;font-size:12.5px}
+.scr small{font-family:Rockwell,serif;font-weight:700;color:var(--ochre);letter-spacing:1.8px}
+.scr small:before{background:var(--ochre);box-shadow:0 0 7px var(--ochre)}
+.tb{color:var(--cream);background:radial-gradient(circle at 35% 28%,#4a382c,#2a1e17 78%);border-color:#4d3b2e;box-shadow:0 4px 10px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.08)}
+.tb.play{color:var(--heath);background:radial-gradient(circle at 35% 28%,#dc9a53,#a5652a 74%);border-color:#8a5523;box-shadow:0 8px 18px rgba(187,121,53,.3),inset 0 1px 0 rgba(255,255,255,.25)}
+.tb.rec i{background:radial-gradient(circle at 35% 30%,#e0644a,#8f2516 75%);box-shadow:0 0 0 5px rgba(89,21,14,.55),0 0 16px rgba(196,71,47,.45)}
+.tb.on{color:var(--ochre)}.tb.on:after{background:var(--ochre);box-shadow:0 0 6px var(--ochre)}
+.cant b{font:400 14.5px "Cooper Black",serif;color:var(--tx)}
+.cant small{color:var(--mu);font-size:11.5px}
+.tg{background:linear-gradient(180deg,#7d8a7a,#5c6759)}
+.tg i{background:radial-gradient(circle at 35% 30%,#f6ead6,#d8c3a2)}
+.tg:after{background:#e3f0dc;box-shadow:0 0 7px #c9e2bf}
+.mtop{font-family:Rockwell,serif;font-weight:700;color:#93a08f}
+.mtop b{font:400 16px "Cooper Black",serif;color:var(--cream)}
+.segs span{background:#1f1915}
+.segs span.a{background:#8d9b89;box-shadow:0 0 5px rgba(141,155,137,.35)}
+.segs span.b{background:var(--ochre);box-shadow:0 0 5px rgba(187,121,53,.5)}
+.segs span.r{background:#2a0c08;box-shadow:inset 0 0 0 1px rgba(196,71,47,.6)}
+/* regla */
+.rr{background:var(--oil);border-bottom-color:#120d0a}
+.rr .hs{border-right-color:#120d0a;color:var(--mu);font-family:Rockwell,serif;font-weight:700;letter-spacing:2px;font-size:10.5px}
+.plus{background:#3a2b22;color:var(--ochre)}
+.sec{background:#33251d;color:var(--mu);font-size:12px}
+.sec.loop{background:var(--heath);color:#f0b878;font-weight:700}
+.tick{border-left-color:var(--line);color:#7a7066;font-family:Rockwell,serif}
+.loopr{background:rgba(89,21,14,.3);border-left-color:rgba(187,121,53,.55);border-right-color:rgba(187,121,53,.55)}
+.ph{background:var(--cream)}.ph:before{border-top-color:var(--cream)}
+/* canales */
+.rows{background:var(--night)}
+.trk{box-shadow:none}
+.th{background:var(--oil);border-right-color:#120d0a}
+.th:before{background:var(--willow)}
+.mine .th:before{background:var(--ochre)}
+.trk.sel .th{background:linear-gradient(90deg,#4d1b11,#36190f)}
+.trk.sel .th:before{background:var(--ochre)}
+.nm b{font:400 15.5px "Cooper Black",serif;color:var(--tx)}
+.o .nm b{font-weight:400;color:#cfc8b8}
+.otag{background:var(--willow);color:var(--night);font-family:Rockwell,serif;font-weight:700;letter-spacing:1.4px}
+.arm{border-color:var(--rec)}.arm.on{background:var(--rec);box-shadow:0 0 0 3px rgba(196,71,47,.25),0 0 8px rgba(196,71,47,.5)}
+.sub{color:var(--mu);font-size:12.5px}
+.vrow{color:var(--mu)}
+.vol{background:#140f0c;box-shadow:inset 0 1px 2px rgba(0,0,0,.6)}
+.vol div{background:linear-gradient(90deg,#7d4c1f,var(--ochre))}
+.vol div:after{background:radial-gradient(circle at 35% 30%,#fbf0de,#d6bf9c)}
+.ms2 i{font-family:Rockwell,serif;font-weight:700;color:var(--cream);background:linear-gradient(180deg,#3d2e24,#2a1f18);border-color:#4d3b2e;box-shadow:0 1px 2px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.07)}
+.pan3 .tk{stroke:#3d2e24}.pan3 .fl{stroke:var(--ochre)}.pan3 .ctr{stroke:var(--cream)}
+.pan3 .lr{fill:#8a8175;font-family:Rockwell,serif}
+.pan3 .val{fill:var(--tx);font-family:Rockwell,serif;font-weight:700}
+.pan3 i{background:radial-gradient(circle at 38% 30%,#54402f,#1f1611);border-color:rgba(255,255,255,.07)}
+.pan3 i:after{background:var(--ochre)}
+.lane{background:#1a1310}.trk:nth-child(odd) .lane{background:#17110e}
+.clip{background:rgba(187,121,53,.07);border-color:rgba(187,121,53,.26)}
+.clip .cn{color:#d9a464;font-weight:700;font-size:11px}
+.clip.o{background:rgba(106,117,104,.08);border-color:rgba(106,117,104,.3)}
+.clip.s{background:rgba(89,21,14,.5);border-color:var(--ochre);box-shadow:0 0 0 3px rgba(187,121,53,.15)}
+.clip.s .cn{color:#f0bd7c}
+.hint{background:var(--ochre);color:var(--heath);font-family:Rockwell,serif;font-weight:700}
+.todo{border-color:#3a2b22;color:#6e665c;font-size:13px;background:repeating-linear-gradient(135deg,transparent 0 9px,rgba(236,216,184,.025) 9px 18px)}
+/* pedalera */
+.board{background:linear-gradient(180deg,#261B15,#1c1410);border-top:1px solid #120d0a}
+.bh small{font-family:Rockwell,serif;font-weight:700;letter-spacing:2px;color:var(--mu)}
+.bh b{font:400 18px "Cooper Black",serif;color:var(--tx)}
+.preset{background:#1a1310;border-color:#47362a;color:var(--ochre);font-size:13px}
+.bh .btn{background:transparent;border-color:#4d3b2e;color:var(--tx)}
+.cable{background:var(--night);opacity:1}.jack{background:var(--night);box-shadow:inset 0 0 0 4px #4d3b2e}
+.ped{box-shadow:0 12px 22px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.18)}
+.pn{font:400 15px "Cooper Black",serif;letter-spacing:0}
+.pn em{font-family:Rockwell,serif;font-weight:700}
+.pled{background:#ffb45e;box-shadow:0 0 0 2px rgba(0,0,0,.25),0 0 9px #ffb45e}
+.pled.off{background:rgba(0,0,0,.35);box-shadow:none}
+.kw small{font-size:11.5px}
+.kn:after{background:var(--oil)}
+.dk .kn{background:radial-gradient(circle at 38% 30%,#4f3c2f,#120d0a)}.dk .kn:after{background:var(--ochre)}
+.addp{border-color:#4d3b2e;color:var(--ochre);background:rgba(0,0,0,.15)}
+.outb{background:var(--night);border-color:#3a2b22}
+.outb .cap{font-family:Rockwell,serif;font-weight:700;color:#93a08f;letter-spacing:1.8px}
+.orow{color:var(--tx)}
+.outb .vol,.omtr{background:#1f1915}
+.omtr div{background:linear-gradient(90deg,#6A7568 0,#BB7935 160px,#c4472f 204px)}
+/* tipografía: Franklin Demi en lugar de negritas falsas */
+.sec.loop,.clip .cn,.preset{font-family:"Franklin Gothic Medium",sans-serif;font-weight:400}
+.scr{width:226px;padding:7px 16px}
+.scr small{font:400 9.5px "Franklin Gothic Medium",sans-serif;letter-spacing:1.5px;white-space:nowrap}
+.mtop span{font:400 9.5px "Franklin Gothic Medium",sans-serif;letter-spacing:1.4px}
+.scr2{width:206px}
