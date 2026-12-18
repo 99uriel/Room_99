@@ -337,6 +337,8 @@ export function createMock(emit) {
     },
     listBackups: () => [0.1, 0.4, 3, 26].map((h) => ({ file: 'sesion ' + h + '.tracktionedit', modified: Date.now() - h * H })),
     restoreBackup: () => ({ list: api.listBackups(), state: st }),
+    pickPhoto: () => ({ path: 'C:\\Users\\pc\\Pictures\\yo.jpg', name: 'yo.jpg' }),
+    async exportClip(o) { await api.exportWav(); return { file: 'clip.mp4', seconds: o.end - o.start }; },
     async exportWav() {
       if (exporting) return { error: 'Ya hay una exportación en curso' };
       exporting = true;

@@ -12,6 +12,7 @@ import './tuner.js';
 import * as KEY from './key.js';
 import * as LYRICS from './lyrics.js';
 import { undo, redo, syncExtras } from './extras.js';
+import { openClipDialog } from './clip.js';
 
 const el = {};
 for (const id of ['sessName', 'sessSub', 'inputChip', 'inputName', 'latChip', 'btnAssist', 'btnExport', 'clkMain', 'clkTenth', 'clkLen',
@@ -116,18 +117,20 @@ el.btnExport.addEventListener('click', () => {
     { head: 'EXPORTAR LA CANCIÓN' },
     { label: 'WAV', sub: 'máxima calidad', onClick: () => exportAs('wav') },
     { label: 'MP3', sub: 'para compartir · 320 kbps', onClick: () => exportAs('mp3') },
+    { label: 'Clip para redes', sub: 'video vertical', onClick: () => openClipDialog((o) => exportAs('clip', o)) },
   ], { align: 'right' });
 });
-async function exportAs(fmt) {
+async function exportAs(fmt, clipOpts) {
   if (exporting) return;
   exporting = true;
   el.btnExport.disabled = true;
   el.btnExport.classList.add('busy');
   exportLabel(0);
   try {
-    const res = await call('exportWav', fmt);
+    const res = fmt === 'clip' ? await call('exportClip', clipOpts) : await call('exportWav', fmt);
     if (!res) toast('Exportación cancelada');
     else if (res.error) toast('No se pudo exportar: ' + res.error, 'error');
+    else if (fmt === 'clip') toast(`Clip listo: ${Math.round(res.seconds)} s de video`);
     else toast(`Listo: ${n1(res.lufs)} LUFS · pico ${n1(res.truePeak)} dBTP`);
   } catch (e) {
     toast('No se pudo exportar', 'error');

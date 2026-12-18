@@ -1,5 +1,7 @@
 #include "Export.h"
 #include "Mp3.h"
+#include "Clip.h"
+#include <optional>
 #include <juce_dsp/juce_dsp.h>
 
 namespace room99::exporter
@@ -167,8 +169,10 @@ namespace
                        private juce::Timer
     {
     public:
-        ExportJob (te::Edit& e, bool toMp3, std::function<void (double)> onProgress, std::function<void (juce::var)> onDone)
-            : edit (e), mp3 (toMp3), ext (toMp3 ? "mp3" : "wav"), progress (std::move (onProgress)), done (std::move (onDone))
+        ExportJob (te::Edit& e, juce::String extension, std::optional<clip::Options> clipOptions,
+                   std::function<void (double)> onProgress, std::function<void (juce::var)> onDone)
+            : edit (e), mp3 (extension == "mp3"), ext (extension), clipOpts (std::move (clipOptions)),
+              progress (std::move (onProgress)), done (std::move (onDone))
         {
         }
 
@@ -186,7 +190,11 @@ namespace
             if (fileName.isEmpty())
                 fileName = "Room 99";
 
-            chooser = std::make_unique<juce::FileChooser> (text ("Exportar la canción a ") + ext.toUpperCase(),
+            if (clipOpts)
+                fileName = juce::File::createLegalFileName (clipOpts->title.trim().isNotEmpty() ? clipOpts->title.trim() : fileName) + " (clip)";
+
+            chooser = std::make_unique<juce::FileChooser> (clipOpts ? text ("Guardar el clip para redes")
+                                                                    : text ("Exportar la canción a ") + ext.toUpperCase(),
                                                            folder.getChildFile (fileName + "." + ext),
                                                            "*." + ext);
 
@@ -205,6 +213,8 @@ namespace
         te::Edit& edit;
         const bool mp3;
         const juce::String ext;
+        const std::optional<clip::Options> clipOpts;
+        std::shared_ptr<std::atomic<double>> videoProgress = std::make_shared<std::atomic<double>> (0.0);
         std::function<void (double)> progress;
         std::function<void (juce::var)> done;
 
@@ -245,8 +255,9 @@ namespace
             params.destFile           = tempFile->getFile();
             params.audioFormat        = edit.engine.getAudioFileFormatManager().getWavFormat();
             params.bitDepth           = mp3 ? 16 : 24;
-            params.sampleRateForAudio = deviceRate > 0.0 ? deviceRate : 48000.0;
-            params.time               = te::TimeRange (te::TimePosition(), edit.getLength() + te::TimeDuration::fromSeconds (1.0));
+            params.sampleRateForAudio = deviceRate > 0.0 && ! clipOpts ? deviceRate : 48000.0;
+            params.time               = clipOpts ? te::TimeRange (te::TimePosition::fromSeconds (clipOpts->start), te::TimePosition::fromSeconds (clipOpts->end))
+                                                 : te::TimeRange (te::TimePosition(), edit.getLength() + te::TimeDuration::fromSeconds (1.0));
             params.useMasterPlugins   = true;  // master volume, fades and plugins, as heard in playback
             params.canRenderInMono    = false; // always a stereo file
 
@@ -256,7 +267,7 @@ namespace
             // The callback runs on the render thread: the file work (moving it into place and
             // measuring it) stays there, off the message thread.
             renderHandle = te::EditRenderer::render (std::move (params),
-                                                     [weak = weak_from_this(), rendered = tempFile->getFile(), destination, mp3 = mp3]
+                                                     [weak = weak_from_this(), rendered = tempFile->getFile(), destination, mp3 = mp3, clipOpts = clipOpts, videoProgress = videoProgress]
                                                      (tl::expected<juce::File, std::string> result)
             {
                 Outcome outcome;
@@ -264,6 +275,14 @@ namespace
                 if (! result)
                 {
                     outcome.renderError = juce::String (result.error());
+                }
+                else if (clipOpts)
+                {
+                    juce::TemporaryFile encoded (destination);
+                    outcome.renderError = clip::makeVideo (rendered, encoded.getFile(), *clipOpts, *videoProgress);
+                    outcome.saved = outcome.renderError.isEmpty() && encoded.overwriteTargetFileWithTemporary();
+                    outcome.loudness.seconds = clipOpts->end - clipOpts->start;
+                    outcome.loudness.lufs = -14.0;
                 }
                 else if (mp3)
                 {
@@ -294,7 +313,8 @@ namespace
         void timerCallback() override
         {
             // The last 5 % is moving and measuring the file, which happens after the render.
-            const auto p = 0.95 * renderHandle->getProgress();
+            const auto p = clipOpts ? 0.25 * renderHandle->getProgress() + 0.7 * videoProgress->load()
+                                    : 0.95 * renderHandle->getProgress();
 
             if (p > lastProgress)
             {
@@ -429,9 +449,8 @@ Loudness measure (const juce::File& audioFile)
     return result;
 }
 
-void exportWav (te::Edit& edit, const juce::String& sessionName, bool mp3,
-                std::function<void (double)> progress,
-                std::function<void (juce::var)> done)
+static void startExport (te::Edit& edit, const juce::String& sessionName, juce::String ext, std::optional<clip::Options> clipOpts,
+                         std::function<void (double)> progress, std::function<void (juce::var)> done)
 {
     JUCE_ASSERT_MESSAGE_THREAD
 
@@ -445,9 +464,21 @@ void exportWav (te::Edit& edit, const juce::String& sessionName, bool mp3,
     }
     else
     {
-        auto job = std::make_shared<ExportJob> (edit, mp3, std::move (progress), std::move (done));
+        auto job = std::make_shared<ExportJob> (edit, ext, std::move (clipOpts), std::move (progress), std::move (done));
         runningJob = job;
         job->start (sessionName);
     }
+}
+
+void exportWav (te::Edit& edit, const juce::String& sessionName, bool mp3,
+                std::function<void (double)> progress, std::function<void (juce::var)> done)
+{
+    startExport (edit, sessionName, mp3 ? "mp3" : "wav", std::nullopt, std::move (progress), std::move (done));
+}
+
+void exportClip (te::Edit& edit, const juce::String& sessionName, const clip::Options& options,
+                 std::function<void (double)> progress, std::function<void (juce::var)> done)
+{
+    startExport (edit, sessionName, "mp4", options, std::move (progress), std::move (done));
 }
 }

@@ -78,6 +78,10 @@ public:
     void getPeaks (const juce::String& clipId, int numPoints, std::function<void (juce::var)> done);
     void showAudioSettings();
     void exportWav (bool mp3, std::function<void (juce::var)> done);
+    /** { start, end, title, subtitle, photo } → vertical MP4 for social apps; done like exportWav. */
+    void exportClip (const juce::var& options, std::function<void (juce::var)> done);
+    /** Open dialog for a jpg/png: { path, name }, or void if cancelled. */
+    void pickPhoto (std::function<void (juce::var)> done);
 
     bool isExporting() const noexcept                       { return exporting; }
     bool isImporting() const noexcept                       { return importing; }
@@ -123,6 +127,10 @@ private:
 
     //==============================================================================
     int ticksUntilBackup = 0;
+
+    using Starter = std::function<void (te::Edit&, const juce::String& sessionName,
+                                        std::function<void (double)> progress, std::function<void (juce::var)> done)>;
+    void runExport (std::function<void (juce::var)> done, const Starter&);
 
     void openSession (const juce::File& folder);
     void backup();

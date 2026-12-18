@@ -3,6 +3,8 @@
 #include <tracktion_engine/tracktion_engine.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 
+#include "Clip.h"
+
 namespace room99::exporter
 {
     namespace te = tracktion;
@@ -28,4 +30,9 @@ namespace room99::exporter
     void exportWav (te::Edit& edit, const juce::String& sessionName, bool mp3,
                     std::function<void (double progress)> progress,
                     std::function<void (juce::var result)> done);
+
+    /** Like exportWav, but renders options.start..end and saves it as a vertical MP4 for social apps (see clip::makeVideo). */
+    void exportClip (te::Edit& edit, const juce::String& sessionName, const clip::Options& options,
+                     std::function<void (double progress)> progress,
+                     std::function<void (juce::var result)> done);
 }

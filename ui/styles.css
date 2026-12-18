@@ -293,3 +293,20 @@ svg{display:block}
 .menu .mstep-at{display:none}
 .clip .tk{position:absolute;right:6px;top:3px;z-index:2;padding:1px 7px;border-radius:8px;background:#2a1e17;border:1px solid #6b4a28;font:400 10.5px var(--med);color:var(--ochre);cursor:pointer;white-space:nowrap}
 .clip .tk:hover{background:#3a2a1f}
+
+/* clip para redes */
+.clipdlg{position:fixed;inset:0;z-index:95;display:grid;place-items:center;background:rgba(8,8,10,.72)}
+.clipbox{width:440px;padding:26px 26px 22px;border-radius:18px;background:var(--oil);border:1px solid #47362a;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+.clipbox h4{font:400 22px var(--cooper);color:var(--tx);margin-bottom:12px}
+.clipbox .cr{font-size:14.5px;color:var(--tx)}
+.clipbox .cr b{font:700 15px var(--rock);color:var(--ochre)}
+.clipbox .hint{font-size:12.5px;color:var(--mu);margin:4px 0 16px}
+.clipbox label{display:block;font-size:12px;color:var(--mu);margin-bottom:12px}
+.clipbox input{display:block;width:100%;margin-top:5px;padding:10px 12px;border-radius:10px;border:1px solid #47362a;background:#1a1310;color:var(--tx);font-size:15px;outline:none;user-select:text}
+.clipbox input:focus{border-color:var(--ochre)}
+.clipbox .cph{display:flex;align-items:center;gap:8px;margin:4px 0 20px;font-size:13px;color:var(--mu)}
+.clipbox .cph span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clipbox .cph b{display:inline;font:400 13px var(--med);color:var(--tx)}
+.clipbox .cph .btn{height:30px;padding:0 12px;font-size:12.5px}
+.clipbox .btns{display:flex;justify-content:flex-end;gap:10px}
+.clipbox [hidden]{display:none}

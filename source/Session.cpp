@@ -1450,6 +1450,59 @@ void Session::showAudioSettings()
 
 void Session::exportWav (bool mp3, std::function<void (juce::var)> done)
 {
+    runExport (std::move (done), [mp3] (te::Edit& e, const juce::String& name, auto progress, auto finished)
+    {
+        room99::exporter::exportWav (e, name, mp3, std::move (progress), std::move (finished));
+    });
+}
+
+void Session::exportClip (const juce::var& o, std::function<void (juce::var)> done)
+{
+    room99::clip::Options opts;
+    opts.start = std::max (0.0, (double) o["start"]);
+    opts.end = (double) o["end"];
+    opts.title = o["title"].toString().trim();
+    opts.subtitle = o["subtitle"].toString().trim();
+
+    if (auto path = o["photo"].toString(); juce::File::isAbsolutePath (path))
+        opts.photo = juce::File (path);
+
+    if (opts.end - opts.start < 3.0 || opts.end - opts.start > 90.5)
+    {
+        done (makeObject ({ { "error", text ("El clip debe durar entre 3 y 90 segundos.") } }));
+        return;
+    }
+
+    runExport (std::move (done), [opts] (te::Edit& e, const juce::String& name, auto progress, auto finished)
+    {
+        room99::exporter::exportClip (e, name, opts, std::move (progress), std::move (finished));
+    });
+}
+
+void Session::pickPhoto (std::function<void (juce::var)> done)
+{
+    if (choosingFiles)
+    {
+        done ({});
+        return;
+    }
+
+    choosingFiles = true;
+    chooser = std::make_unique<juce::FileChooser> (text ("Elige la foto de fondo del clip"),
+                                                   juce::File::getSpecialLocation (juce::File::userPicturesDirectory),
+                                                   "*.jpg;*.jpeg;*.png");
+
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this, done] (const juce::FileChooser& fc)
+    {
+        choosingFiles = false;
+        auto f = fc.getResult();
+        done (f.existsAsFile() ? makeObject ({ { "path", f.getFullPathName() }, { "name", f.getFileName() } }) : juce::var());
+    });
+}
+
+void Session::runExport (std::function<void (juce::var)> done, const Starter& start)
+{
     auto& tc = edit->getTransport();
 
     if (tc.isRecording())
@@ -1472,7 +1525,7 @@ void Session::exportWav (bool mp3, std::function<void (juce::var)> done)
     exporting = true;
     auto weak = juce::WeakReference<Session> (this);
 
-    room99::exporter::exportWav (*edit, sessionFolder.getFileName(), mp3,
+    start (*edit, sessionFolder.getFileName(),
                                  [weak] (double progress)
                                  {
                                      if (auto* s = weak.get())

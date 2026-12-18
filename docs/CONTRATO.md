@@ -118,3 +118,4 @@ Los VST3 usan `"vst3:<identificador>"` tal como los devuelve `getAvailablePedals
 - Tomas: cada clip trae `muted`. Una toma nueva silencia las que tapa en su pista; `selectTake(clipId)` → estado deja sonar esa y silencia las que se le enciman.
 - Respaldos: copia de `sesion.tracktionedit` en `respaldos/` al abrir y cada 10 min (las últimas 20). `listBackups(project)` → `[{ file, modified }]`; `restoreBackup(project, file)` → `{ list, state }` o `{ error }`.
 - Exportar: `exportWav("wav"|"mp3")`; MP3 a 320 kbps con el codificador de Windows (Media Foundation).
+- Clip para redes: `exportClip({ start, end, title, subtitle, photo })` → como exportWav; MP4 vertical 1080×1920 a 30 fps (H.264 + AAC 192 kbps con Media Foundation), 3 a 90 s, entrada y salida de 0.5 s y −14 LUFS. `pickPhoto()` → `{ path, name }` o `null`.
