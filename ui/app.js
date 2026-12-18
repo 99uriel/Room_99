@@ -6,6 +6,7 @@ import { store, hooks, trackById, clipById } from './store.js';
 import './controls.js';
 import * as TL from './timeline.js';
 import * as BD from './board.js';
+import { initHome } from './home.js';
 
 const el = {};
 for (const id of ['sessName', 'sessSub', 'inputChip', 'inputName', 'latChip', 'btnAssist', 'btnExport', 'clkMain', 'clkTenth', 'clkLen',
@@ -346,5 +347,6 @@ new ResizeObserver(() => {
 
 // ── arranque ──
 if (isMock) console.info('Room 99: sin motor (window.__JUCE__), usando la simulación de mock.js');
+initHome({ onState: applyState });
 call('getState').then(applyState).catch((e) => { console.error(e); toast('No se pudo leer la sesión del motor', 'error'); });
 

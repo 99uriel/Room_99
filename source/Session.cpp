@@ -20,6 +20,7 @@ namespace
     constexpr auto sharedWasapiType     = "Windows Audio";
     constexpr auto lowLatencyWasapiType = "Windows Audio (Low Latency Mode)";
     constexpr auto lowLatencyProbeKey   = "room99LowLatencyProbe";
+    constexpr auto lastProjectKey       = "room99LastProject";
 
     using Props = std::initializer_list<std::pair<const char*, juce::var>>;
 
@@ -149,7 +150,11 @@ Session::Session (Emitter e)
     dm.addChangeListener (this);
     dm.deviceManager.addChangeListener (this);
 
-    openSession (juce::File (ROOM99_SESSIONS_DIR).getChildFile ("Mi primer cover"));
+    {
+        const juce::File root (ROOM99_SESSIONS_DIR);
+        auto last = root.getChildFile (engine.getPropertyStorage().getPropertiesFile().getValue (lastProjectKey, "Mi primer cover"));
+        openSession (last.isDirectory() && last.getParentDirectory() == root ? last : root.getChildFile ("Mi primer cover"));
+    }
 
     startTimerHz (30);
 }
@@ -164,13 +169,95 @@ Session::~Session()
     if (auto* m = meteredInput.get())   m->removeClient (inputMeterClient);
     if (auto* m = meteredOutput.get())  m->removeClient (outputMeterClient);
 
-    if (edit != nullptr)
+    closeSession();
+}
+
+void Session::closeSession()
+{
+    if (edit == nullptr)
+        return;
+
+    peakPool.removeAllJobs (true, 4000);
+    edit->getTransport().removeListener (this);
+    edit->getTransport().stop (false, true);
+    save();
+    edit = nullptr;
+    armedTrackId = {};
+}
+
+bool Session::canSwitchProject()
+{
+    if (isRecording())
     {
-        edit->getTransport().removeListener (this);
-        edit->getTransport().stop (false, true);
-        save();
-        edit = nullptr;
+        toast (text ("Termina de grabar antes de cambiar de proyecto."));
+        return false;
     }
+
+    return canChangeStructure();
+}
+
+juce::var Session::listProjects()
+{
+    struct P { juce::String name; juce::Time modified; };
+    std::vector<P> found;
+
+    for (const auto& entry : juce::RangedDirectoryIterator (juce::File (ROOM99_SESSIONS_DIR), false, "*", juce::File::findDirectories))
+    {
+        auto f = entry.getFile().getChildFile ("sesion.tracktionedit");
+        if (f.existsAsFile())
+            found.push_back ({ entry.getFile().getFileName(), f.getLastModificationTime() });
+    }
+
+    std::sort (found.begin(), found.end(), [] (const P& a, const P& b) { return a.modified > b.modified; });
+
+    juce::Array<juce::var> list;
+    for (const auto& p : found)
+        list.add (makeObject ({ { "name", p.name },
+                                { "modified", (double) p.modified.toMilliseconds() },
+                                { "current", p.name == sessionFolder.getFileName() } }));
+    return list;
+}
+
+juce::var Session::openProject (const juce::String& name)
+{
+    const juce::File root (ROOM99_SESSIONS_DIR);
+    auto folder = root.getChildFile (juce::File::createLegalFileName (name));
+
+    if (name.isEmpty() || folder.getParentDirectory() != root || ! folder.getChildFile ("sesion.tracktionedit").existsAsFile())
+        return makeObject ({ { "error", text ("No encontré ese proyecto.") } });
+
+    if (folder == sessionFolder)
+        return getState();
+
+    if (! canSwitchProject())
+        return makeObject ({ { "error", text ("Ahora no se puede cambiar de proyecto.") } });
+
+    closeSession();
+    openSession (folder);
+    engine.getPropertyStorage().getPropertiesFile().setValue (lastProjectKey, folder.getFileName());
+    return getState();
+}
+
+juce::var Session::newProject (const juce::String& name)
+{
+    if (! canSwitchProject())
+        return makeObject ({ { "error", text ("Ahora no se puede cambiar de proyecto.") } });
+
+    auto base = juce::File::createLegalFileName (name.trim()).trim();
+    if (base.isEmpty())
+        base = text ("Nuevo cover");
+
+    auto folder = juce::File (ROOM99_SESSIONS_DIR).getChildFile (base);
+    for (int n = 2; folder.exists(); ++n)
+        folder = folder.getSiblingFile (base + " " + juce::String (n));
+
+    if (! folder.createDirectory())
+        return makeObject ({ { "error", text ("No pude crear la carpeta del proyecto.") } });
+
+    closeSession();
+    openSession (folder);
+    engine.getPropertyStorage().getPropertiesFile().setValue (lastProjectKey, folder.getFileName());
+    return getState();
 }
 
 void Session::shutdown()

@@ -227,9 +227,15 @@ export function createMock(emit) {
     return out;
   }
 
+  const H = 3600e3, projects = [
+    { name: st.session.name, modified: Date.now() - 0.2 * H }, { name: 'Mi primer cover', modified: Date.now() - 5 * H },
+    { name: 'Te quiero así', modified: Date.now() - 30 * H }, { name: 'Bohemian (acústico)', modified: Date.now() - 200 * H }];
   let exporting = false;
   const api = {
     getState: () => st,
+    listProjects: () => projects.map((p) => ({ ...p, current: p.name === st.session.name })),
+    openProject(n) { st.session.name = n; return st; },
+    newProject(n) { n = n || 'Nuevo cover'; projects.unshift({ name: n, modified: Date.now() }); st.session.name = n; return st; },
     transport,
     setTrack(id, prop, value) {
       const t = findTrack(id);

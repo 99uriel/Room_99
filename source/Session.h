@@ -43,6 +43,12 @@ public:
     juce::var setInput (const juce::String& inputName);
     juce::var setSingMode (bool);
 
+    /** Projects are folders in sesiones/ holding sesion.tracktionedit, newest first:
+        [{ name, modified (ms), current }]. */
+    juce::var listProjects();
+    juce::var openProject (const juce::String& name);   // returns state, or { error }
+    juce::var newProject (const juce::String& name);    // creates a unique folder and opens it
+
     void importOriginals (std::function<void (juce::var)> done);
     void getPeaks (const juce::String& clipId, int numPoints, std::function<void (juce::var)> done);
     void showAudioSettings();
@@ -90,6 +96,8 @@ private:
 
     //==============================================================================
     void openSession (const juce::File& folder);
+    void closeSession();
+    bool canSwitchProject();
     void createDefaultTracks();
     void preferLowLatencyDevice();
     void splitInputsToMono();
