@@ -1,0 +1,112 @@
+/* Room 99 · Letra y acordes (ui/lyrics.js). Ver docs/LETRA.md */
+.lyr-host{position:relative}
+.lyr{position:absolute;top:0;right:0;bottom:0;z-index:8;width:var(--lyr-w,460px);max-width:calc(100% - 120px);display:flex;flex-direction:column;
+  background:var(--night);border-left:1px solid #3a2b22;box-shadow:-14px 0 30px rgba(0,0,0,.55);
+  transform:translateX(calc(100% + 40px));visibility:hidden;transition:transform .2s ease,visibility 0s .2s}
+.lyr.open{transform:none;visibility:visible;transition:transform .2s ease}
+.lyr.rs{transition:none}
+.lyr button:disabled{opacity:.4;cursor:default}
+.lyr-grip{position:absolute;left:-5px;top:0;bottom:0;width:10px;cursor:ew-resize;z-index:3}
+.lyr-grip:after{content:"";position:absolute;left:3px;top:50%;width:4px;height:46px;margin-top:-23px;border-radius:2px;background:#6b513d;opacity:0;transition:opacity .12s}
+.lyr-grip:hover:after,.lyr.rs .lyr-grip:after{opacity:1}
+
+/* encabezado */
+.lyr-h{flex:none;display:flex;align-items:center;gap:12px;height:52px;padding:0 10px 0 18px;background:var(--oil);border-bottom:1px solid #120d0a}
+.lyr-tt{flex:1;min-width:0}
+.lyr-tt small{display:block;font:700 9.5px var(--rock);letter-spacing:1.8px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lyr-tt b{display:block;font:400 17px var(--cooper);color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lyr-seg{flex:none;display:flex;padding:3px;border-radius:11px;background:#16110e;border:1px solid #2e231c}
+.lyr-seg button{height:26px;padding:0 13px;border-radius:8px;font:400 13px var(--med);color:var(--mu);white-space:nowrap}
+.lyr-seg button:hover{color:var(--tx)}
+.lyr-seg button.on{background:var(--ochre);color:var(--heath)}
+.lyr-seg.sm button{height:24px;padding:0 11px;font-size:12.5px}
+.lyr-x{flex:none;width:30px;height:30px;border-radius:9px;font:400 21px/1 var(--book);color:var(--mu)}
+.lyr-x:hover{background:#33251d;color:var(--tx)}
+
+/* herramientas */
+.lyr-tools{flex:none;display:none;flex-wrap:wrap;align-items:center;gap:8px;padding:9px 14px;background:#120e0c;border-bottom:1px solid #1f1712}
+.lyr.m-ver .lyr-tv,.lyr.m-edit .lyr-te{display:flex}
+.lyr .lg{display:inline-flex;align-items:center;flex:none;height:30px;border-radius:15px;background:#1b1411;border:1px solid #33251d;color:var(--tx);overflow:hidden}
+.lyr .lg button{height:100%;min-width:30px;padding:0 9px;font:700 12px var(--rock);color:var(--cream)}
+.lyr .lg button:hover{background:#33251d}
+.lyr .lg small{padding:0 2px 0 11px;font:700 9px var(--rock);letter-spacing:1.4px;color:var(--mu)}
+.lyr .lg .lv{min-width:32px;padding:0 3px;text-align:center;font:700 12.5px var(--rock);color:#dc9a53;white-space:nowrap}
+.lyr button.lg{padding:0 13px;font:400 12.5px var(--med);color:var(--tx);white-space:nowrap}
+.lyr button.lg:hover{border-color:#4d3b2e}
+.lyr .lg button.lt{font:400 12.5px var(--med);padding:0 11px}
+.lyr button.lg.on,.lyr .lg button.on{background:var(--ochre);color:var(--heath)}
+.lyr.f-text [data-a="undo"]{display:none}
+
+/* transporte sin guardar */
+.lyr-pend{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 14px;background:var(--heath);color:#f0d2b0;font:400 13px var(--med)}
+.lyr-pend[hidden]{display:none}
+.lyr-pend span{margin-right:auto}
+.lyr-pend button{height:26px;padding:0 11px;border-radius:8px;border:1px solid rgba(240,184,120,.45);font:400 12.5px var(--med);color:#f0d2b0}
+.lyr-pend button.pri{background:var(--ochre);border-color:var(--ochre);color:var(--heath)}
+
+/* letra */
+.lyr-body{position:relative;flex:1;min-height:0;display:flex}
+.lyr-sheet{flex:1;min-width:0;overflow-y:auto;padding:16px 22px 40vh;font:400 var(--lyr-fs,26px)/1.22 var(--book);color:var(--tx);
+  scrollbar-width:thin;scrollbar-color:#4d3b2e transparent}
+.lyr-sheet::-webkit-scrollbar{width:8px}
+.lyr-sheet::-webkit-scrollbar-thumb{background:#4d3b2e;border-radius:4px}
+.lyr .ll{padding:0 0 .3em 1em;text-indent:-1em}
+.lyr .ll.gap{height:.6em;padding:0}
+.lyr .ll.ch,.lyr .lh.ch{margin-left:-12px;padding-left:calc(1em + 12px);box-shadow:inset 3px 0 0 rgba(187,121,53,.55)}
+.lyr .lh.ch{padding-left:12px}
+.lyr .lw{white-space:nowrap}
+.lyr .lp.k{display:inline-block;text-indent:0}
+.lyr .lc{display:block;font:700 .72em/1.15 var(--rock);color:#dc9a53;padding-right:.4em;white-space:nowrap;text-indent:0}
+.lyr .ll.co{display:flex;flex-wrap:wrap;align-items:baseline;gap:.15em .95em;padding-left:0;text-indent:0}
+.lyr .ll.co .lc{padding:0;font-size:.8em}
+.lyr .lx{font:400 .6em var(--book);font-style:normal;color:var(--mu)}
+.lyr .lh{padding:.55em 0 .4em}
+.lyr .lh span{display:inline-block;padding:3px 11px;border-radius:10px;background:#261B15;color:#e0b070;font:400 max(13px,.56em) var(--cooper)}
+.lyr .lnote{padding:.2em 0 .5em;font:italic max(13px,.6em) var(--book);color:var(--mu)}
+.lyr-empty{margin-top:30px;text-align:center;color:var(--mu);font-size:14px;line-height:1.5}
+.lyr-empty b{display:block;margin-bottom:6px;font:400 19px var(--cooper);color:var(--tx)}
+.lyr-empty em{font-style:normal;color:#dc9a53}
+
+/* editar sobre la letra */
+.lyr.m-edit .lyr-sheet{cursor:text}
+.lyr.m-edit .lc{cursor:grab;border-radius:5px}
+.lyr.m-edit .lc:hover{background:#33251d}
+.lyr .lc.drag{opacity:.3}
+.lyr-mark{position:absolute;left:0;top:0;width:2px;border-radius:1px;background:#dc9a53;pointer-events:none}
+.lyr-mark:before{content:"";position:absolute;left:-4px;top:-2px;width:10px;height:10px;border-radius:50%;background:#dc9a53}
+.lyr-mark[hidden]{display:none}
+.lyr-ghost{position:fixed;left:0;top:0;z-index:95;pointer-events:none;padding:2px 9px;border-radius:7px;background:var(--ochre);color:var(--heath);font:700 16px var(--rock);box-shadow:0 6px 14px rgba(0,0,0,.5)}
+
+/* editar texto */
+.lyr-ta{display:none;flex:1;min-width:0;resize:none;border:0;outline:none;padding:16px 20px;background:#0f0b09;color:var(--tx);
+  font:400 16px/1.6 var(--book);user-select:text;-webkit-user-select:text;scrollbar-width:thin;scrollbar-color:#4d3b2e transparent}
+.lyr-ta::placeholder{color:#6e665c}
+.lyr.m-edit.f-text .lyr-ta{display:block}
+.lyr.m-edit.f-text .lyr-sheet{display:none}
+.lyr-dock{display:none;flex:none;flex-wrap:wrap;gap:6px;padding:10px 14px;border-top:1px solid #1f1712;background:#120e0c}
+.lyr.m-edit.f-text .lyr-dock{display:flex}
+.lyr-ch{height:30px;min-width:42px;padding:0 10px;border-radius:9px;background:#261B15;border:1px solid #47362a;font:700 13.5px var(--rock);color:#dc9a53}
+.lyr-ch:hover{border-color:var(--ochre)}
+.lyr-in{flex:1;min-width:120px;height:30px;padding:0 10px;border-radius:9px;border:1px solid #47362a;background:var(--night);color:var(--tx);font:700 13px var(--rock);outline:none;user-select:text}
+.lyr-in:focus{border-color:var(--ochre)}
+.lyr-hint{flex:none;padding:8px 14px;border-top:1px solid #1a1411;color:var(--mu);font-size:12.5px;line-height:1.35}
+.lyr-hint:empty{display:none}
+
+/* ventanita de acordes */
+.lyr-pop{position:fixed;z-index:95;width:270px;padding:10px;border-radius:14px;background:#1a1310;border:1px solid #47362a;box-shadow:0 18px 40px rgba(0,0,0,.6);color:var(--tx)}
+.lyr-pop .pt{margin:0 2px 8px;font:400 12.5px var(--med);color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lyr-pop .pt b{font-weight:400;color:var(--tx)}
+.lyr-pop .pg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.lyr-pop .pg button{height:32px;border-radius:9px;background:#261B15;border:1px solid #3a2b22;font:700 13.5px var(--rock);color:#dc9a53}
+.lyr-pop .pg button:hover{border-color:var(--ochre)}
+.lyr-pop .pg button.on{background:var(--ochre);border-color:var(--ochre);color:var(--heath)}
+.lyr-pop .pf{display:flex;gap:6px;margin-top:8px}
+.lyr-pop input{flex:1;min-width:0;height:32px;padding:0 10px;border-radius:9px;border:1px solid #47362a;background:var(--night);color:var(--tx);font:700 13px var(--rock);outline:none;user-select:text}
+.lyr-pop input:focus{border-color:var(--ochre)}
+.lyr-pop .ok{height:32px;padding:0 12px;border-radius:9px;background:var(--willow);color:var(--night);font:400 13px var(--med)}
+.lyr-pop .rm{margin-top:8px;width:100%;height:30px;border-radius:9px;border:1px solid #4d2a20;color:#f08a70;font:400 13px var(--med)}
+.lyr-pop .rm:hover{background:#2a1510}
+
+/* botón "Letra" de la barra superior */
+.lyr-tbtn svg{width:14px;height:14px;color:var(--ochre);flex:none}
+.lyr-tbtn.on{border-color:var(--ochre);color:#f0c48a}

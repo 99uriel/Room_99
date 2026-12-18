@@ -105,3 +105,10 @@ ExportResult = {
 Tipos de pedal internos: `"eq"`, `"compressor"`, `"reverb"`, `"delay"`, `"chorus"`, `"phaser"`.
 Los VST3 usan `"vst3:<identificador>"` tal como los devuelve `getAvailablePedals`.
 `params` trae como máximo los 2 o 3 parámetros principales de cada pedal (los que van en perillas).
+
+## Módulos
+
+- Proyectos: `listProjects()`, `openProject(name)`, `newProject(name)` → estado o `{ error }`; al cambiar de proyecto llega el evento `lyrics`.
+- Asistente: ver docs/ASISTENTE.md. Afinador: docs/AFINADOR.md. Tonalidad: docs/TONALIDAD.md.
+- Letra: `getLyrics()` → `{ text }`, `setLyrics(text)` → `null` (archivo `letra.cho` en la carpeta del proyecto). Ver docs/LETRA.md.
+

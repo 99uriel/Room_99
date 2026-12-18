@@ -13,6 +13,9 @@ namespace te = tracktion;
     peaks and copying imported files; their results come back to the message thread
     and are dropped if the Session has gone.
 */
+#include "tuner/Tuner.h"
+#include "keydetect/KeyDetector.h"
+
 class Session  : private juce::Timer,
                  private juce::ChangeListener,
                  private te::TransportControl::Listener
@@ -28,6 +31,13 @@ public:
     /** Stops the timer and cancels background jobs, so nothing calls back into the UI.
         Call it before destroying whatever the Emitter and the completions talk to. */
     void shutdown();
+
+    room99::Tuner& getTuner() noexcept                      { return tuner; }
+    void detectKey (const juce::var& trackIds, std::function<void (juce::var)> done);
+
+    const juce::File& getSessionFolder() const noexcept    { return sessionFolder; }
+    juce::var getLyrics() const;
+    void setLyrics (const juce::String&);
 
     te::Engine& getEngine() noexcept                        { return engine; }
     te::AudioTrack* findTrack (const juce::String& trackId) const;
@@ -70,6 +80,7 @@ private:
     //==============================================================================
     Emitter emit;
     te::Engine engine;
+    room99::Tuner tuner { engine };
     std::unique_ptr<te::Edit> edit;
     juce::File sessionFolder;
 
@@ -91,6 +102,7 @@ private:
     juce::String lastDeviceSignature, lastDeviceList;
 
     std::unique_ptr<juce::FileChooser> chooser;
+    room99::keydetect::KeyDetector keyDetector;
     juce::ThreadPool peakPool { juce::ThreadPoolOptions{}.withThreadName ("Room 99 peaks").withNumberOfThreads (2) };
     juce::ThreadPool ioPool   { juce::ThreadPoolOptions{}.withThreadName ("Room 99 import").withNumberOfThreads (1) };
 

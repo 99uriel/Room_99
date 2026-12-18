@@ -1,4 +1,4 @@
-// Room 99 · interfaz. Arranque, barra superior, transporte, medidores y teclado.
+﻿// Room 99 · interfaz. Arranque, barra superior, transporte, medidores y teclado.
 
 import { call, on, isMock } from './bridge.js';
 import { $, clamp, fmtTime, toast, openMenu, closeMenu, menuIsFor, dragState } from './kit.js';
@@ -7,6 +7,10 @@ import './controls.js';
 import * as TL from './timeline.js';
 import * as BD from './board.js';
 import { initHome } from './home.js';
+import { toggleAssistant } from './assistant.js';
+import './tuner.js';
+import * as KEY from './key.js';
+import * as LYRICS from './lyrics.js';
 
 const el = {};
 for (const id of ['sessName', 'sessSub', 'inputChip', 'inputName', 'latChip', 'btnAssist', 'btnExport', 'clkMain', 'clkTenth', 'clkLen',
@@ -29,6 +33,7 @@ function applyState(st) {
   }
   if (store.selClip && !clipById(store.selClip)) store.selClip = null;
   renderTop();
+  KEY.sync(st);
   TL.renderTracks();
   BD.refreshBoard();
   syncClock();
@@ -92,7 +97,7 @@ el.inputChip.addEventListener('click', () => {
   openMenu(el.inputChip, items, { align: 'right' });
 });
 el.latChip.addEventListener('click', () => call('audioSettings'));
-el.btnAssist.addEventListener('click', () => toast('Muy pronto'));
+el.btnAssist.addEventListener('click', toggleAssistant);
 
 // exportar WAV
 let exporting = false;
@@ -348,5 +353,7 @@ new ResizeObserver(() => {
 // ── arranque ──
 if (isMock) console.info('Room 99: sin motor (window.__JUCE__), usando la simulación de mock.js');
 initHome({ onState: applyState });
+LYRICS.initLyrics({ shortcut: 'y' });   // T es del afinador
+KEY.onResult((r) => LYRICS.setSuggestedChords(r.chords, r.english));
 call('getState').then(applyState).catch((e) => { console.error(e); toast('No se pudo leer la sesión del motor', 'error'); });
 

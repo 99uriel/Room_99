@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "Pedals.h"
+#include "assistant/Assistant.h"
 #include "BuildPaths.h"
 
 namespace
@@ -138,6 +139,10 @@ MainComponent::Browser::Options MainComponent::createBrowserOptions()
             done (juce::var());
     };
 
+    // Owned by the browser's lambdas: destroyed with the browser (before the session), cancelling any analysis.
+    auto assistant = std::make_shared<room99::assistant::Assistant> (s, [this] (const juce::Identifier& id, const juce::var& v) { emitToUi (id, v); });
+    auto busyError = [] { auto* o = new juce::DynamicObject(); o->setProperty ("error", juce::String::fromUTF8 ("Espera a que termine el Asistente.")); return juce::var (o); };
+
     auto webView2 = Browser::Options::WinWebView2{}
                         .withUserDataFolder (juce::File (ROOM99_DATA_DIR).getChildFile ("webview2"))
                         .withBackgroundColour (juce::Colour (0xff08080a))
@@ -169,11 +174,24 @@ MainComponent::Browser::Options MainComponent::createBrowserOptions()
         })
         .withNativeFunction ("setInput", [&s] (const Args& a, Completion done) { done (s.setInput (argAt (a, 0).toString())); })
         .withNativeFunction ("listProjects", [&s] (const Args&, Completion done) { done (s.listProjects()); })
-        .withNativeFunction ("openProject", [&s] (const Args& a, Completion done) { done (s.openProject (argAt (a, 0).toString())); })
-        .withNativeFunction ("newProject", [&s] (const Args& a, Completion done) { done (s.newProject (argAt (a, 0).toString())); })
+        .withNativeFunction ("openProject", [&s, assistant, busyError] (const Args& a, Completion done)
+            { done (assistant->isBusy() ? busyError() : s.openProject (argAt (a, 0).toString())); })
+        .withNativeFunction ("newProject", [&s, assistant, busyError] (const Args& a, Completion done)
+            { done (assistant->isBusy() ? busyError() : s.newProject (argAt (a, 0).toString())); })
+        .withNativeFunction ("assistantAnalyze", [assistant] (const Args&, Completion done) { assistant->analyse (std::move (done)); })
+        .withNativeFunction ("assistantApply",   [assistant] (const Args& a, Completion done) { done (assistant->apply (argAt (a, 0))); })
+        .withNativeFunction ("assistantCancel",  [assistant] (const Args&, Completion done) { assistant->cancel(); done (juce::var()); })
+        .withNativeFunction ("setTuner", [&s] (const Args& a, Completion done)
+            { s.getTuner().setEnabled ((bool) argAt (a, 0)); done (s.getTuner().getReading()); })
+        .withNativeFunction ("setTunerReference", [&s] (const Args& a, Completion done)
+            { s.getTuner().setReferenceHz ((double) argAt (a, 0)); done (s.getTuner().getReading()); })
+        .withNativeFunction ("getLyrics", [&s] (const Args&, Completion done) { done (s.getLyrics()); })
+        .withNativeFunction ("setLyrics", [&s] (const Args& a, Completion done) { s.setLyrics (argAt (a, 0).toString()); done (juce::var()); })
+        .withNativeFunction ("detectKey", [&s] (const Args& a, Completion done) { s.detectKey (argAt (a, 0), std::move (done)); })
         .withNativeFunction ("setSingMode", [&s] (const Args& a, Completion done) { done (s.setSingMode ((bool) argAt (a, 0))); })
         .withNativeFunction ("audioSettings", [&s] (const Args&, Completion done) { s.showAudioSettings(); done (juce::var()); })
-        .withNativeFunction ("exportWav", [&s] (const Args&, Completion done) { s.exportWav (std::move (done)); })
+        .withNativeFunction ("exportWav", [&s, assistant, busyError] (const Args&, Completion done)
+            { if (assistant->isBusy()) done (busyError()); else s.exportWav (std::move (done)); })
         .withNativeFunction ("reloadUi", [this] (const Args&, Completion done)
         {
             done (juce::var());

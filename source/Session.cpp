@@ -196,6 +196,54 @@ bool Session::canSwitchProject()
     return canChangeStructure();
 }
 
+void Session::detectKey (const juce::var& trackIds, std::function<void (juce::var)> done)
+{
+    juce::StringArray wanted;
+    if (auto* ids = trackIds.getArray())
+        for (auto& id : *ids) wanted.add (id.toString());
+
+    auto collect = [&] (bool originalsOnly)
+    {
+        std::vector<room99::keydetect::ClipSource> out;
+        for (auto t : te::getAudioTracks (*edit))
+        {
+            const bool pick = ! wanted.isEmpty() ? wanted.contains (t->itemID.toString())
+                            : ! originalsOnly || t->state.getProperty (kindProperty).toString() == kindOriginal;
+            if (! pick) continue;
+            for (auto c : t->getClips())
+                if (auto w = dynamic_cast<te::WaveAudioClip*> (c))
+                {
+                    auto pos = w->getPosition();
+                    out.push_back ({ w->getOriginalFile(), pos.getOffset().inSeconds(), pos.getLength().inSeconds(),
+                                     pos.getStart().inSeconds(), 1.0f });
+                }
+        }
+        return out;
+    };
+
+    auto sources = collect (true);
+    if (sources.empty() && wanted.isEmpty())
+        sources = collect (false);
+
+    keyDetector.analyse (std::move (sources), std::move (done), [this] (double p)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("progress", p);
+        emit ("keyProgress", juce::var (o));
+    });
+}
+
+juce::var Session::getLyrics() const
+{
+    auto f = sessionFolder.getChildFile ("letra.cho");
+    return makeObject ({ { "text", f.existsAsFile() ? f.loadFileAsString() : juce::String() } });
+}
+
+void Session::setLyrics (const juce::String& textToSave)
+{
+    sessionFolder.getChildFile ("letra.cho").replaceWithText (textToSave, false, false, "\n");
+}
+
 juce::var Session::listProjects()
 {
     struct P { juce::String name; juce::Time modified; };
@@ -235,6 +283,7 @@ juce::var Session::openProject (const juce::String& name)
     closeSession();
     openSession (folder);
     engine.getPropertyStorage().getPropertiesFile().setValue (lastProjectKey, folder.getFileName());
+    emit ("lyrics", getLyrics());   // the lyrics panel drops any pending save and shows this project's
     return getState();
 }
 
@@ -257,6 +306,7 @@ juce::var Session::newProject (const juce::String& name)
     closeSession();
     openSession (folder);
     engine.getPropertyStorage().getPropertiesFile().setValue (lastProjectKey, folder.getFileName());
+    emit ("lyrics", getLyrics());   // the lyrics panel drops any pending save and shows this project's
     return getState();
 }
 
@@ -1241,6 +1291,12 @@ void Session::timerCallback()
     tickObject->setProperty (ids::outR,      outR);
 
     emit (ids::tick, tickPayload);
+
+    if (tuner.isEnabled())
+    {
+        tuner.setInput (currentInput);   // cheap; also follows device changes
+        emit ("tuner", tuner.getReading());
+    }
 
     if (ticksUntilStateEmit >= 0 && ticksUntilStateEmit-- == 0)
         emit (ids::state, getState());
