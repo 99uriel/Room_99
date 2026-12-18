@@ -11,6 +11,7 @@ import { toggleAssistant } from './assistant.js';
 import './tuner.js';
 import * as KEY from './key.js';
 import * as LYRICS from './lyrics.js';
+import { undo, redo, syncExtras } from './extras.js';
 
 const el = {};
 for (const id of ['sessName', 'sessSub', 'inputChip', 'inputName', 'latChip', 'btnAssist', 'btnExport', 'clkMain', 'clkTenth', 'clkLen',
@@ -34,6 +35,7 @@ function applyState(st) {
   if (store.selClip && !clipById(store.selClip)) store.selClip = null;
   renderTop();
   KEY.sync(st);
+  syncExtras(st);
   TL.renderTracks();
   BD.refreshBoard();
   syncClock();
@@ -107,14 +109,23 @@ function exportLabel(p) {
   el.btnExport.style.setProperty('--p', pc + '%');
 }
 const n1 = (x) => (Math.round(+x * 10) / 10).toFixed(1);   // con guion normal
-el.btnExport.addEventListener('click', async () => {
+el.btnExport.addEventListener('click', () => {
+  if (exporting) return;
+  if (menuIsFor(el.btnExport)) { closeMenu(); return; }
+  openMenu(el.btnExport, [
+    { head: 'EXPORTAR LA CANCIÓN' },
+    { label: 'WAV', sub: 'máxima calidad', onClick: () => exportAs('wav') },
+    { label: 'MP3', sub: 'para compartir · 320 kbps', onClick: () => exportAs('mp3') },
+  ], { align: 'right' });
+});
+async function exportAs(fmt) {
   if (exporting) return;
   exporting = true;
   el.btnExport.disabled = true;
   el.btnExport.classList.add('busy');
   exportLabel(0);
   try {
-    const res = await call('exportWav');
+    const res = await call('exportWav', fmt);
     if (!res) toast('Exportación cancelada');
     else if (res.error) toast('No se pudo exportar: ' + res.error, 'error');
     else toast(`Listo: ${n1(res.lufs)} LUFS · pico ${n1(res.truePeak)} dBTP`);
@@ -125,9 +136,11 @@ el.btnExport.addEventListener('click', async () => {
     el.btnExport.disabled = false;
     el.btnExport.classList.remove('busy');
     el.btnExport.style.removeProperty('--p');
-    el.btnExport.textContent = 'Exportar WAV';
+    el.btnExport.textContent = 'Exportar';
   }
-});
+}
+document.getElementById('btnUndo').addEventListener('click', undo);
+document.getElementById('btnRedo').addEventListener('click', redo);
 on('exportProgress', (m) => { if (exporting && m) exportLabel(m.progress); });
 
 // ── transporte ──
@@ -320,6 +333,12 @@ on('toast', (m) => { if (m && m.message) toast(m.message, m.kind); });
 addEventListener('keydown', (e) => {
   const tg = e.target;
   if (tg && (tg.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName))) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+    else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
+    return;
+  }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (tg && tg.tagName === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) return; // botón con foco de teclado
   switch (e.key) {

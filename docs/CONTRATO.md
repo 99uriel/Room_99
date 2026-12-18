@@ -112,3 +112,9 @@ Los VST3 usan `"vst3:<identificador>"` tal como los devuelve `getAvailablePedals
 - Asistente: ver docs/ASISTENTE.md. Afinador: docs/AFINADOR.md. Tonalidad: docs/TONALIDAD.md.
 - Letra: `getLyrics()` → `{ text }`, `setLyrics(text)` → `null` (archivo `letra.cho` en la carpeta del proyecto). Ver docs/LETRA.md.
 
+- Deshacer: `undo()`, `redo()` → estado (historial de Tracktion; Ctrl+Z, Ctrl+Y o Ctrl+Shift+Z).
+- Metrónomo: `setMetronome({ mode: "off"|"rec"|"always", bpm, countIn: 0|1|2 })` → estado. En el estado: `metronome { mode, bpm, beats, countIn }`. La cuenta suena aunque el metrónomo esté apagado.
+- Original: `setOriginal({ pitch: -6..6, speed: 0.5..1 })` → estado; se aplica a todas las pistas originales (Signalsmith Stretch). En el estado: `original { pitch, speed }`, leído de los clips.
+- Tomas: cada clip trae `muted`. Una toma nueva silencia las que tapa en su pista; `selectTake(clipId)` → estado deja sonar esa y silencia las que se le enciman.
+- Respaldos: copia de `sesion.tracktionedit` en `respaldos/` al abrir y cada 10 min (las últimas 20). `listBackups(project)` → `[{ file, modified }]`; `restoreBackup(project, file)` → `{ list, state }` o `{ error }`.
+- Exportar: `exportWav("wav"|"mp3")`; MP3 a 320 kbps con el codificador de Windows (Media Foundation).

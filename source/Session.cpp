@@ -7,6 +7,61 @@ namespace
 {
     const juce::Identifier kindProperty ("room99Kind");
     const juce::String kindOriginal ("original"), kindMine ("mine");
+    constexpr int maxBackups = 20;
+
+    /** Two takes are alternatives when they share more than a moment of the song. */
+    bool takesOverlap (te::Clip& a, te::Clip& b)
+    {
+        return a.getEditTimeRange().getIntersectionWith (b.getEditTimeRange()).getLength().inSeconds() > 0.05;
+    }
+
+    /** Tracktion's audio cache closes a project's files about 2 s after the project closes;
+        until then Windows won't move its folder. Keeps trying for up to 5 s. */
+    bool retryFileOp (const std::function<bool()>& op)
+    {
+        for (int i = 0; i < 25; ++i)
+        {
+            if (op())
+                return true;
+
+            juce::Thread::sleep (200);
+        }
+
+        return false;
+    }
+
+    juce::Array<juce::File> backupsOf (const juce::File& folder)
+    {
+        auto files = folder.getChildFile ("respaldos").findChildFiles (juce::File::findFiles, false, "*.tracktionedit");
+        std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b)
+                   { return a.getLastModificationTime() > b.getLastModificationTime(); });
+        return files;
+    }
+
+    /** Copies the project's session file into respaldos/, unless the newest copy is the same. Keeps the last 20. */
+    void backupFolder (const juce::File& folder)
+    {
+        auto src = folder.getChildFile ("sesion.tracktionedit");
+        if (! src.existsAsFile())
+            return;
+
+        auto files = backupsOf (folder);
+        if (! files.isEmpty() && files.getFirst().hasIdenticalContentTo (src))
+            return;
+
+        auto dir = folder.getChildFile ("respaldos");
+        dir.createDirectory();
+        auto dest = dir.getNonexistentChildFile ("sesion " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), ".tracktionedit", false);
+
+        if (src.copyFileTo (dest))
+        {
+            dest.setLastModificationTime (juce::Time::getCurrentTime());
+            files.insert (0, dest);
+        }
+
+        for (int i = maxBackups; i < files.size(); ++i)
+            files.getReference (i).deleteFile();
+    }
 
     /** Event and tick property names, made once: building an Identifier looks it up in a global pool. */
     namespace ids
@@ -298,7 +353,7 @@ juce::var Session::deleteProject (const juce::String& name)
     if (folder == sessionFolder)
         return makeObject ({ { "error", text ("Abre otro proyecto antes de borrar este.") } });
 
-    if (! folder.moveToTrash())
+    if (! retryFileOp ([&] { return folder.moveToTrash(); }))
         return makeObject ({ { "error", text ("No se pudo mandar a la papelera.") } });
 
     return listProjects();
@@ -328,7 +383,7 @@ juce::var Session::renameProject (const juce::String& from, const juce::String& 
     if (isOpen)
         closeSession();
 
-    const bool moved = folder.moveFileTo (target);
+    const bool moved = retryFileOp ([&] { return folder.moveFileTo (target); });
 
     if (isOpen)
     {
@@ -405,6 +460,10 @@ void Session::openSession (const juce::File& folder)
     }
 
     const bool isNew = edit == nullptr;
+
+    if (! isNew)
+        backupFolder (sessionFolder);   // the session as it was when opened
+    ticksUntilBackup = 30 * 60 * 10;
 
     if (isNew)
         edit = te::createEmptyEdit (engine, editFile);
@@ -716,7 +775,8 @@ juce::var Session::trackToVar (te::AudioTrack& t) const
                                  { "name",   c->getName() },
                                  { "start",  pos.getStart().inSeconds() },
                                  { "length", pos.getLength().inSeconds() },
-                                 { "offset", pos.getOffset().inSeconds() } }));
+                                 { "offset", pos.getOffset().inSeconds() },
+                                 { "muted",  c->isMuted() } }));
     }
 
     auto vp = t.getVolumePlugin();
@@ -793,6 +853,9 @@ juce::var Session::getState()
                          { "inputs",       inputNames() },
                          { "currentInput", currentInput.isEmpty() ? juce::String() : inputDisplayName (currentInput) },
                          { "singMode",     singMode },
+                         { "metronome",    metronomeToVar() },
+                         { "original",     makeObject ({ { "pitch", (double) originalSettings().first },
+                                                         { "speed", originalSettings().second } }) },
                          { "device",       deviceToVar() } });
 }
 
@@ -834,7 +897,12 @@ juce::var Session::transport (const juce::String& action, const juce::var& a, co
             auto armed = te::findAudioTrackForID (*edit, armedTrackId);
 
             if (armed != nullptr && isArmed (*armed))
+            {
                 tc.record (false);
+
+                if (originalSettings().second < 0.999)
+                    toast (text ("Ojo: el original va más lento; esta toma no cuadrará a velocidad normal."));
+            }
             else if (armed != nullptr)
                 toast (text ("La pista armada no tiene entrada de audio. Revisa la configuración de audio."), true);
             else
@@ -1006,6 +1074,193 @@ juce::var Session::setSingMode (bool on)
 }
 
 //==============================================================================
+juce::var Session::undo (bool redo)
+{
+    if (isRecording())
+    {
+        toast (redo ? text ("Termina de grabar antes de rehacer.") : text ("Termina de grabar antes de deshacer."));
+        return getState();
+    }
+
+    if (! canChangeStructure())
+        return getState();
+
+    auto& um = edit->getUndoManager();
+
+    if (redo ? ! um.canRedo() : ! um.canUndo())
+    {
+        toast (redo ? text ("No hay nada que rehacer.") : text ("No hay nada que deshacer."));
+        return getState();
+    }
+
+    if (redo) edit->redo();
+    else      edit->undo();
+
+    if (te::findAudioTrackForID (*edit, armedTrackId) == nullptr)
+        armedTrackId = {};
+
+    markChanged();
+    return getState();
+}
+
+juce::var Session::metronomeToVar() const
+{
+    const auto mode = ! edit->clickTrackEnabled.get() ? "off" : edit->clickTrackRecordingOnly.get() ? "rec" : "always";
+    const auto countIn = edit->getCountInMode();
+    auto* tempo = edit->tempoSequence.getTempo (0);
+    auto* sig = edit->tempoSequence.getTimeSig (0);
+
+    return makeObject ({ { "mode",    mode },
+                         { "bpm",     tempo != nullptr ? std::round (tempo->getBpm() * 10.0) / 10.0 : 120.0 },
+                         { "beats",   sig != nullptr ? sig->numerator.get() : 4 },
+                         { "countIn", countIn == te::Edit::CountIn::oneBar ? 1 : countIn == te::Edit::CountIn::twoBar ? 2 : 0 } });
+}
+
+juce::var Session::setMetronome (const juce::var& settings)
+{
+    if (settings.hasProperty ("mode"))
+    {
+        auto mode = settings["mode"].toString();
+        edit->clickTrackEnabled = mode == "rec" || mode == "always";
+        edit->clickTrackRecordingOnly = mode == "rec";
+    }
+
+    if (settings.hasProperty ("bpm"))
+        if (auto* tempo = edit->tempoSequence.getTempo (0))
+            tempo->setBpm (juce::jlimit (40.0, 240.0, (double) settings["bpm"]));
+
+    if (settings.hasProperty ("countIn"))
+    {
+        const int bars = (int) settings["countIn"];
+        edit->setCountInMode (bars == 1 ? te::Edit::CountIn::oneBar : bars == 2 ? te::Edit::CountIn::twoBar : te::Edit::CountIn::none);
+    }
+
+    markChanged();
+    return getState();
+}
+
+/** Read back from the originals themselves, so undo can't leave them out of step. */
+std::pair<float, double> Session::originalSettings() const
+{
+    for (auto t : te::getAudioTracks (*edit))
+        if (t->state.getProperty (kindProperty).toString() == kindOriginal)
+            for (auto c : t->getClips())
+                if (auto ac = dynamic_cast<te::AudioClipBase*> (c))
+                    return { ac->getPitchChange(), ac->getSpeedRatio() };
+
+    return { 0.0f, 1.0 };
+}
+
+void Session::applyOriginalSettings (te::AudioClipBase& c, float pitch, double speed)
+{
+    c.setAutoTempo (false);
+    c.setAutoPitch (false);
+    c.setTimeStretchMode (pitch != 0.0f || speed != 1.0 ? te::TimeStretcher::signalsmithDefault : te::TimeStretcher::disabled);
+    c.setPitchChange (pitch);
+
+    // The clip keeps playing the same audio, so it gets longer as it slows down.
+    auto pos = c.getPosition();
+    const auto old = c.getSpeedRatio();
+    c.setSpeedRatio (speed);
+    c.setPosition ({ { pos.getStart(), pos.getLength() * (old / speed) }, pos.getOffset() * (old / speed) });
+}
+
+juce::var Session::setOriginal (const juce::var& settings)
+{
+    if (isRecording())
+    {
+        toast (text ("Termina de grabar antes de cambiar el original."));
+        return getState();
+    }
+
+    if (! canChangeStructure())
+        return getState();
+
+    auto [pitch, speed] = originalSettings();
+
+    if (settings.hasProperty ("pitch"))
+        pitch = (float) juce::jlimit (-6, 6, (int) settings["pitch"]);
+    if (settings.hasProperty ("speed"))
+        speed = juce::jlimit (0.5, 1.0, std::round ((double) settings["speed"] * 100.0) / 100.0);
+
+    for (auto t : te::getAudioTracks (*edit))
+        if (t->state.getProperty (kindProperty).toString() == kindOriginal)
+            for (auto c : t->getClips())
+                if (auto ac = dynamic_cast<te::AudioClipBase*> (c))
+                    applyOriginalSettings (*ac, pitch, speed);
+
+    markChanged();
+    return getState();
+}
+
+juce::var Session::selectTake (const juce::String& clipId)
+{
+    auto clip = te::findClipForID (*edit, te::EditItemID::fromString (clipId));
+
+    if (clip != nullptr && clip->getClipTrack() != nullptr && ! isRecording())
+    {
+        for (auto other : clip->getClipTrack()->getClips())
+            if (other != clip && takesOverlap (*other, *clip))
+                other->setMuted (true);
+
+        clip->setMuted (false);
+        markChanged();
+    }
+
+    return getState();
+}
+
+void Session::backup()
+{
+    if (edit != nullptr && ! edit->hasChangedSinceSaved())
+        backupFolder (sessionFolder);
+}
+
+juce::var Session::listBackups (const juce::String& project)
+{
+    const juce::File root (ROOM99_SESSIONS_DIR);
+    auto folder = root.getChildFile (juce::File::createLegalFileName (project));
+    juce::Array<juce::var> list;
+
+    if (project.isNotEmpty() && folder.getParentDirectory() == root)
+        for (auto& f : backupsOf (folder))
+            list.add (makeObject ({ { "file", f.getFileName() },
+                                    { "modified", (double) f.getLastModificationTime().toMilliseconds() } }));
+    return list;
+}
+
+juce::var Session::restoreBackup (const juce::String& project, const juce::String& backupFile)
+{
+    const juce::File root (ROOM99_SESSIONS_DIR);
+    auto folder = root.getChildFile (juce::File::createLegalFileName (project));
+    auto source = folder.getChildFile ("respaldos").getChildFile (juce::File::createLegalFileName (backupFile));
+
+    if (project.isEmpty() || folder.getParentDirectory() != root || ! source.existsAsFile())
+        return makeObject ({ { "error", text ("No encontré ese respaldo.") } });
+
+    const bool isOpen = folder == sessionFolder;
+    if (isOpen && ! canSwitchProject())
+        return makeObject ({ { "error", text ("Ahora no se puede restaurar.") } });
+
+    if (isOpen)
+        closeSession();
+
+    backupFolder (folder);   // what's there now can be brought back too
+    const bool copied = source.copyFileTo (folder.getChildFile ("sesion.tracktionedit"));
+
+    if (isOpen)
+    {
+        openSession (folder);
+        emit ("lyrics", getLyrics());
+    }
+
+    if (! copied)
+        return makeObject ({ { "error", text ("No se pudo restaurar el respaldo.") } });
+
+    return makeObject ({ { "list", listBackups (project) }, { "state", getState() } });
+}
+
+//==============================================================================
 bool Session::canChangeStructure()
 {
     if (exporting)
@@ -1110,9 +1365,13 @@ void Session::addOriginal (const juce::File& source, const juce::File& file)
 
     t->setName (source.getFileNameWithoutExtension());
     t->state.setProperty (kindProperty, kindOriginal, nullptr);
-    t->insertWaveClip (t->getName(), file,
-                       { { {}, te::TimeDuration::fromSeconds (audioFile.getLength()) }, {} },
-                       false);
+    if (auto clip = t->insertWaveClip (t->getName(), file,
+                                       { { {}, te::TimeDuration::fromSeconds (audioFile.getLength()) }, {} },
+                                       false))
+    {
+        auto [pitch, speed] = originalSettings();
+        applyOriginalSettings (*clip, pitch, speed);
+    }
 }
 
 void Session::getPeaks (const juce::String& clipId, int numPoints, std::function<void (juce::var)> done)
@@ -1189,7 +1448,7 @@ void Session::showAudioSettings()
     o.launchAsync();
 }
 
-void Session::exportWav (std::function<void (juce::var)> done)
+void Session::exportWav (bool mp3, std::function<void (juce::var)> done)
 {
     auto& tc = edit->getTransport();
 
@@ -1213,7 +1472,7 @@ void Session::exportWav (std::function<void (juce::var)> done)
     exporting = true;
     auto weak = juce::WeakReference<Session> (this);
 
-    room99::exporter::exportWav (*edit, sessionFolder.getFileName(),
+    room99::exporter::exportWav (*edit, sessionFolder.getFileName(), mp3,
                                  [weak] (double progress)
                                  {
                                      if (auto* s = weak.get())
@@ -1368,6 +1627,12 @@ void Session::timerCallback()
 
     // Never while recording (the take isn't in the Edit yet) or exporting; a save that comes
     // due then just waits.
+    if (--ticksUntilBackup <= 0 && ! tc.isRecording() && ! exporting)
+    {
+        ticksUntilBackup = 30 * 60 * 10;   // every 10 minutes, if anything was saved since
+        backup();
+    }
+
     if (ticksUntilSave > 0)
         --ticksUntilSave;
     else if (ticksUntilSave == 0 && ! tc.isRecording() && ! exporting)
@@ -1514,6 +1779,16 @@ void Session::changeListenerCallback (juce::ChangeBroadcaster* source)
 /** Called once the take's file is closed and its clip is in the Edit. */
 void Session::recordingFinished (te::InputDeviceInstance&, te::EditItemID, const juce::ReferenceCountedArray<te::Clip>& clips)
 {
+    for (auto c : clips)
+        if (auto wc = dynamic_cast<te::WaveAudioClip*> (c))
+            wc->setName (wc->getOriginalFile().getFileNameWithoutExtension());   // "Mi voz - toma 3"
+
+    for (auto c : clips)
+        if (auto track = c->getClipTrack())
+            for (auto other : track->getClips())
+                if (other != c && takesOverlap (*other, *c))
+                    other->setMuted (true);
+
     requestState (0);
 
     if (! clips.isEmpty())

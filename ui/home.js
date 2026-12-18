@@ -13,6 +13,7 @@ const PEDAL = `<svg class="pd" viewBox="0 0 256 256" aria-hidden="true">
 
 const TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M5.5 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5L18.5 7M9 7V4.5A1.5 1.5 0 0 1 10.5 3h3A1.5 1.5 0 0 1 15 4.5V7"/></svg>';
 const PENCIL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>';
+const CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3 4v4.5h4.5"/><path d="M12 7.5V12l3 2"/></svg>';
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 function when(ms) {
@@ -54,6 +55,7 @@ export function initHome({ onState }) {
         <svg viewBox="0 0 40 24" preserveAspectRatio="none" class="wv"><path d="M0 12h4l2-7 3 14 3-10 3 6 2-3h3l2-8 3 16 3-11 2 5 3-2h7"/></svg>
         <b>${esc(p.name)}</b><small>${p.current ? 'Abierto · ' : ''}${when(p.modified)}</small>
         <span class="hm-acts">
+          <span class="hm-ic" role="button" data-act="backups" title="Respaldos">${CLOCK}</span>
           <span class="hm-ic" role="button" data-act="rename" title="Renombrar">${PENCIL}</span>
           ${p.current ? '' : `<span class="hm-ic del" role="button" data-act="delete" title="Borrar">${TRASH}</span>`}
         </span>
@@ -75,10 +77,16 @@ export function initHome({ onState }) {
   const dlg = document.getElementById('hmDlg');
   let dlgCard = null;
   function closeDlg() { dlg.hidden = true; home.classList.remove('dlg'); if (dlgCard) dlgCard.classList.remove('focus'); dlgCard = null; }
-  function ask(card, kind) {
+  async function ask(card, kind) {
     const n = card.dataset.name;
+    const backups = kind === 'backups' ? await call('listBackups', n).catch(() => []) : [];
     dlgCard = card; card.classList.add('focus');
-    dlg.innerHTML = kind === 'delete' ? `
+    dlg.innerHTML = kind === 'backups' ? `
+      <form class="hm-box"><h4>Respaldos</h4>
+        <div class="hm-bk">${backups.length ? backups.map((b, i) => `<label><input type="radio" name="bk" value="${esc(b.file)}"${i ? '' : ' checked'}>
+          <span>${new Date(b.modified).toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span><small>${when(b.modified)}</small></label>`).join('')
+          : '<p>Todavía no hay respaldos. Se hace uno al abrir el proyecto y cada 10 minutos.</p>'}</div>
+        <div class="hm-btns"><button type="button" class="btn" data-x>Cancelar</button>${backups.length ? '<button class="btn pri">Restaurar</button>' : ''}</div></form>` : kind === 'delete' ? `
       <form class="hm-box"><h4>Borrar este proyecto</h4>
         <div class="hm-btns"><button type="button" class="btn" data-x>Cancelar</button><button class="btn danger">Borrar</button></div></form>` : `
       <form class="hm-box"><h4>Renombrar proyecto</h4>
@@ -91,11 +99,20 @@ export function initHome({ onState }) {
     if (top < r.bottom + gap && top + h > r.top - gap) top = r.bottom + gap + h <= innerHeight ? r.bottom + gap : Math.max(8, r.top - gap - h);
     box.style.marginTop = top + 'px';
     const inp = dlg.querySelector('input');
-    if (inp) { inp.focus(); inp.select(); } else dlg.querySelector('.danger').focus();
+    if (inp && kind === 'rename') { inp.focus(); inp.select(); } else (dlg.querySelector('.danger, .pri') || dlg.querySelector('[data-x]')).focus();
     dlg.querySelector('[data-x]').onclick = closeDlg;
     dlg.querySelector('form').onsubmit = async (e) => {
       e.preventDefault();
-      if (kind === 'delete') {
+      if (kind === 'backups') {
+        const file = dlg.querySelector('input[name=bk]:checked')?.value;
+        if (!file) return;
+        const r = await call('restoreBackup', n, file);
+        if (!r || r.error) { toast(r ? r.error : 'No se pudo restaurar', 'error'); return; }
+        closeDlg();
+        if (card.classList.contains('cur')) onState(r.state);
+        toast('Respaldo restaurado');
+        show();
+      } else if (kind === 'delete') {
         const r = await call('deleteProject', n);
         if (r && r.error) { toast(r.error, 'error'); return; }
         closeDlg(); toast(`"${n}" se mandó a la papelera`); show(r);

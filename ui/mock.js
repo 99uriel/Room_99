@@ -90,7 +90,8 @@ export function createMock(emit) {
     mkTrack('Batería', 'original', { pan: -0.1, volume: -1.5, clips: [mkClip('Batería', 14, LEN - 14)] }),
   ];
   const miVoz = mkTrack('Mi voz', 'mine', { volume: -3.5, armed: true, clips: demo.has('vacio') ? [] : [
-    mkClip('Verso 1 · T2', 14, 38), mkClip('Coro 1 · T3', 52, 34), mkClip('Verso 2 · T1', 86, 36)] });
+    mkClip('Verso 1 · T2', 14, 38), { ...mkClip('Coro 1 · T1', 52, 34), muted: true }, { ...mkClip('Coro 1 · T2', 52, 34), muted: true },
+    mkClip('Coro 1 · T3', 52, 34), mkClip('Verso 2 · T1', 86, 36)] });
   const miGuit = mkTrack('Mi guitarra', 'mine', { volume: -5, pan: -0.3, clips: [
     mkClip('Guitarra · T2', 0, 122), mkClip('Guitarra · T1', 122, 64)] });
 
@@ -109,6 +110,8 @@ export function createMock(emit) {
     inputs: ['Entrada 1', 'Entrada 2', 'Entradas 1 + 2', 'Micrófono de la laptop (Realtek High Definition Audio)'],
     currentInput: 'Entrada 1',
     singMode: true,
+    metronome: { mode: 'rec', bpm: 92, beats: 4, countIn: 1 },
+    original: { pitch: 0, speed: 1 },
     device: { name: 'Mixer USB', type: 'ASIO', sampleRate: 48000, bufferSize: 128, latencyMs: 9.8 },
   };
   const available = AVAILABLE.slice();
@@ -320,6 +323,20 @@ export function createMock(emit) {
       if (!available.some((a) => a.type === 'vst3:SpaceVerb')) available.push({ type: 'vst3:SpaceVerb', name: 'Space Verb', category: 'vst3' });
       return available;
     },
+    undo() { toast('Deshecho (simulación)'); return st; },
+    redo() { toast('Rehecho (simulación)'); return st; },
+    setMetronome(p) { Object.assign(st.metronome, p); return st; },
+    setOriginal(p) { Object.assign(st.original, p); return st; },
+    selectTake(id) {
+      for (const t of st.tracks) {
+        const c = t.clips.find((x) => x.id === id);
+        if (!c) continue;
+        for (const o of t.clips) if (Math.min(o.start + o.length, c.start + c.length) - Math.max(o.start, c.start) > 0.05) o.muted = o !== c;
+      }
+      return st;
+    },
+    listBackups: () => [0.1, 0.4, 3, 26].map((h) => ({ file: 'sesion ' + h + '.tracktionedit', modified: Date.now() - h * H })),
+    restoreBackup: () => ({ list: api.listBackups(), state: st }),
     async exportWav() {
       if (exporting) return { error: 'Ya hay una exportación en curso' };
       exporting = true;

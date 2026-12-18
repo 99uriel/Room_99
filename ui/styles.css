@@ -82,7 +82,7 @@ svg{display:block}
 .tb.rec.on i:after{box-shadow:0 0 0 9px rgba(196,71,47,.18),0 0 30px rgba(255,120,90,.95)}
 @keyframes recglow{0%,100%{opacity:0}50%{opacity:1}}
 .tb.loop.on{color:var(--ochre)}
-.tb.loop.on:after{content:"";position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--ochre);box-shadow:0 0 6px var(--ochre)}
+.tb.loop.on:after,.tb.metro.on:after{content:"";position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--ochre);box-shadow:0 0 6px var(--ochre)}
 .deck2{justify-self:end;gap:16px;padding:6px 6px 6px 16px}
 .cant{display:flex;align-items:center;gap:11px;cursor:pointer;min-width:0}
 .cant b{display:block;font:400 14.5px var(--cooper);color:var(--tx);white-space:nowrap}
@@ -278,3 +278,18 @@ svg{display:block}
   .scr2{width:170px}
   .deck2{gap:12px;padding-left:12px}
 }
+
+/* deshacer / rehacer, metrónomo, tono del original */
+.ib{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:var(--mu);background:#16110e;border:1px solid #2e231c}
+.ib:hover{color:var(--cream);border-color:#4d3b2e}
+.ib svg{width:16px;height:16px}
+.tb.metro.on{color:var(--ochre)}
+.chip.hot{color:var(--ochre);border-color:#6b4a28}
+.menu .mstep{display:flex;align-items:center;gap:6px;padding:4px 10px 8px}
+.menu .mstep>span{flex:1;font-size:13px;color:var(--tx)}
+.menu .mstep button{width:30px;height:28px;padding:0;justify-content:center;border-radius:8px;background:#261b15;border:1px solid #3a2c22;font-size:15px}
+.menu .mstep button.tap{width:auto;padding:0 10px;font-size:12px;font-family:var(--med)}
+.menu .mstep b{min-width:36px;text-align:center;font:700 15px var(--rock);color:var(--cream)}
+.menu .mstep-at{display:none}
+.clip .tk{position:absolute;right:6px;top:3px;z-index:2;padding:1px 7px;border-radius:8px;background:#2a1e17;border:1px solid #6b4a28;font:400 10.5px var(--med);color:var(--ochre);cursor:pointer;white-space:nowrap}
+.clip .tk:hover{background:#3a2a1f}

@@ -61,10 +61,23 @@ public:
     juce::var deleteProject (const juce::String& name); // moves it to the Recycle Bin; not the open one
     juce::var renameProject (const juce::String& from, const juce::String& to); // { list, state } or { error }
 
+    /** Ctrl+Z / Ctrl+Y over the Edit's own undo history. Returns state. */
+    juce::var undo (bool redo);
+    /** { mode: "off"|"rec"|"always", bpm, countIn: 0|1|2 bars }; any key may be missing. Returns state. */
+    juce::var setMetronome (const juce::var& settings);
+    /** { pitch: semitones -6..6, speed: 0.5..1.0 } for every original track. Returns state. */
+    juce::var setOriginal (const juce::var& settings);
+    /** Plays this take and mutes the takes it overlaps on its track. Returns state. */
+    juce::var selectTake (const juce::String& clipId);
+    /** Copies of sesion.tracktionedit in <project>/respaldos, newest first: [{ file, modified }]. */
+    juce::var listBackups (const juce::String& project);
+    /** Puts a backup back (after backing up the current file). Returns { list, state } or { error }. */
+    juce::var restoreBackup (const juce::String& project, const juce::String& backupFile);
+
     void importOriginals (std::function<void (juce::var)> done);
     void getPeaks (const juce::String& clipId, int numPoints, std::function<void (juce::var)> done);
     void showAudioSettings();
-    void exportWav (std::function<void (juce::var)> done);
+    void exportWav (bool mp3, std::function<void (juce::var)> done);
 
     bool isExporting() const noexcept                       { return exporting; }
     bool isImporting() const noexcept                       { return importing; }
@@ -109,7 +122,13 @@ private:
     juce::ThreadPool ioPool   { juce::ThreadPoolOptions{}.withThreadName ("Room 99 import").withNumberOfThreads (1) };
 
     //==============================================================================
+    int ticksUntilBackup = 0;
+
     void openSession (const juce::File& folder);
+    void backup();
+    std::pair<float, double> originalSettings() const;
+    void applyOriginalSettings (te::AudioClipBase&, float pitch, double speed);
+    juce::var metronomeToVar() const;
     void closeSession();
     bool canSwitchProject();
     void createDefaultTracks();

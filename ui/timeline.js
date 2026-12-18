@@ -47,19 +47,26 @@ function subText(t) {
   return t.armed ? `${tomas} · ${store.state.currentInput || 'sin entrada'}` : tomas;
 }
 
+// tomas que comparten el mismo pedazo de la canción (igual que takesOverlap en el motor)
+const overlaps = (a, b) => Math.min(a.start + a.length, b.start + b.length) - Math.max(a.start, b.start) > 0.05;
+const takesOf = (t, c) => t.clips.filter((o) => overlaps(o, c)).sort((a, b) => a.start - b.start);
+const shown = (t, c) => !c.muted || !t.clips.some((o) => o !== c && !o.muted && overlaps(o, c));
+
 function clipHtml(c, t, L) {
   const o = t.kind !== 'mine';
+  const n = o ? 1 : takesOf(t, c).length;
   const left = (clamp(c.start, 0, L) / L) * 100;
   const w = (clamp(c.length, 0, L) / L) * 100;
   const s = c.id === store.selClip;
   return `<div class="clip${o ? ' o nolab' : ''}${s ? ' s' : ''}" data-cid="${esc(c.id)}" title="${esc(c.name)}" ` +
-    `style="left:${left.toFixed(4)}%;width:calc(${w.toFixed(4)}% - 3px)">${o ? '' : `<span class="cn">${esc(c.name)}</span>`}</div>`;
+    `style="left:${left.toFixed(4)}%;width:calc(${w.toFixed(4)}% - 3px)">${o ? '' : `<span class="cn">${esc(c.name)}</span>`}` +
+    `${n > 1 ? `<span class="tk" data-act="takes" title="Elegir qué toma suena aquí">${n} tomas ▾</span>` : ''}</div>`;
 }
 
 function trackHtml(t, L) {
   const mine = t.kind === 'mine';
   const sel = t.id === store.selTrack;
-  const clips = t.clips.map((c) => clipHtml(c, t, L)).join('');
+  const clips = t.clips.filter((c) => shown(t, c)).map((c) => clipHtml(c, t, L)).join('');
   const todo = mine && !t.clips.length ? `<div class="todo">${t.armed ? 'Lista para grabar · presiona R' : 'Sin grabar todavía'}</div>` : '';
   return `<div class="trk ${mine ? 'mine' : 'o'}${sel ? ' sel' : ''}" data-tid="${esc(t.id)}" style="height:${mine ? H_MINE : H_ORIG}px">
   <div class="th">
@@ -317,6 +324,7 @@ rin.addEventListener('click', (ev) => {
     if (act === 'import') { importOriginals(); return; }
     const t = trackById(id);
     if (!t) return;
+    if (act === 'takes') { chooseTake(actEl, t, actEl.closest('.clip').dataset.cid); return; }
     if (act === 'mute') setTrackProp(id, 'mute', !t.mute);
     else if (act === 'solo') setTrackProp(id, 'solo', !t.solo);
     else if (act === 'arm') setTrackProp(id, 'arm', !t.armed);
@@ -400,6 +408,20 @@ export function startRename(id) {
     else if (e.key === 'Escape') finish(false);
   });
   inp.addEventListener('blur', () => finish(true));
+}
+
+function chooseTake(anchor, t, cid) {
+  const c = t.clips.find((x) => x.id === cid);
+  if (!c) return;
+  if (menuIsFor(anchor)) { closeMenu(); return; }
+  const all = t.clips.slice().sort((a, b) => a.start - b.start);
+  openMenu(anchor, [
+    { head: 'QUÉ TOMA SUENA AQUÍ' },
+    ...takesOf(t, c).map((x) => ({
+      label: x.name || 'Toma ' + (all.indexOf(x) + 1), sub: fmtTime(x.start), checked: !x.muted,
+      onClick: () => call('selectTake', x.id).then(hooks.applyState),
+    })),
+  ]);
 }
 
 // botón + de PISTAS
