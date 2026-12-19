@@ -3,6 +3,7 @@
 #include "Export.h"
 #include "master/Master.h"
 #include "voice/Cleaner.h"
+#include "Fx.h"
 #include "BuildPaths.h"
 
 namespace
@@ -190,6 +191,7 @@ Session::Session (Emitter e)
       engine (std::make_unique<Room99Storage>(), room99::pedals::makeUIBehaviour(), std::make_unique<Room99Behaviour>())
 {
     room99::master::registerPlugin (engine);
+    room99::fx::registerPlugins (engine);
 
     auto& dm = engine.getDeviceManager();
 

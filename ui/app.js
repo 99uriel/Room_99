@@ -14,6 +14,7 @@ import * as LYRICS from './lyrics.js';
 import { undo, redo, syncExtras } from './extras.js';
 import { openClipDialog } from './clip.js';
 import { syncMaster } from './master.js';
+import { openLevelTest } from './level.js';
 
 const el = {};
 for (const id of ['sessName', 'sessSub', 'inputChip', 'inputName', 'latChip', 'btnAssist', 'btnExport', 'clkMain', 'clkTenth', 'clkLen',
@@ -98,10 +99,11 @@ el.inputChip.addEventListener('click', () => {
   for (const name of st.inputs || []) {
     items.push({ label: name, checked: name === st.currentInput, onClick: () => call('setInput', name).then(applyState) });
   }
-  items.push({ sep: true }, { label: 'Ajustes de audio…', onClick: () => call('audioSettings') });
+  items.push({ sep: true }, { label: 'Prueba de nivel…', onClick: openLevelTest }, { label: 'Ajustes de audio…', onClick: () => call('audioSettings') });
   openMenu(el.inputChip, items, { align: 'right' });
 });
 el.latChip.addEventListener('click', () => call('audioSettings'));
+document.querySelector('.scr2').addEventListener('click', openLevelTest);
 el.btnAssist.addEventListener('click', toggleAssistant);
 
 // exportar WAV

@@ -1,4 +1,5 @@
 #include "Pedals.h"
+#include "Fx.h"
 
 #include <algorithm>
 #include <array>
@@ -21,7 +22,7 @@ constexpr const char* vst3Prefix = "vst3:";
 constexpr size_t maxExternalKnobs = 3;
 
 //==============================================================================
-// Built-in pedal types. Tracktion has no built-in noise gate, so there is no "gate" pedal.
+// Built-in pedal types: Tracktion's effects plus Room 99's amp and noise gate (Fx.h).
 struct BuiltInType
 {
     const char* type;     // contract type id, e.g. "eq"
@@ -29,11 +30,13 @@ struct BuiltInType
     const char* xmlType;  // Tracktion's xmlTypeName for the plugin
 };
 
-const std::array<BuiltInType, 6>& builtInTypes()
+const std::array<BuiltInType, 8>& builtInTypes()
 {
     // Function-local so the xmlTypeName pointers (defined in Tracktion's sources) are read after start-up.
-    static const std::array<BuiltInType, 6> types
+    static const std::array<BuiltInType, 8> types
     {{
+        { "amp",        "Ampli 99",  room99::fx::AmpPlugin::xmlTypeName },
+        { "gate",       "Puerta",    room99::fx::GatePlugin::xmlTypeName },
         { "eq",         "EQ",        te::EqualiserPlugin::xmlTypeName },
         { "compressor", "Compresor", te::CompressorPlugin::xmlTypeName },
         { "reverb",     "Reverb",    te::ReverbPlugin::xmlTypeName },
@@ -119,6 +122,16 @@ std::vector<Knob> knobsFor (te::Plugin& plugin)
 {
     const auto percent = [] (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; };
     const auto hertz   = [] (float v) { return juce::String (v, 2) + " Hz"; };
+
+    if (auto* amp = dynamic_cast<room99::fx::AmpPlugin*> (&plugin))
+    {
+        auto type = parameterKnob (*amp->model, "Tipo");
+        type.set = [p = amp->model] (float v) { p->setParameter ((float) juce::roundToInt (v), juce::sendNotification); };
+        return { type, parameterKnob (*amp->gain, "Gain"), parameterKnob (*amp->tone, "Tono") };
+    }
+
+    if (auto* gate = dynamic_cast<room99::fx::GatePlugin*> (&plugin))
+        return { parameterKnob (*gate->threshold, "Umbral"), parameterKnob (*gate->release, "Cierre") };
 
     if (auto* eq = dynamic_cast<te::EqualiserPlugin*> (&plugin))
         return { parameterKnob (*eq->loGain,   "Graves"),       // low shelf, 80 Hz by default
@@ -658,4 +671,162 @@ void scanVst3 (te::Engine& engine, std::function<void (juce::var)> done)
     juce::MessageManager::callAsync ([ref = te::Engine::WeakRef (&engine)] { finishScan (ref); });
 }
 
+//==============================================================================
+namespace
+{
+    using Setup = std::function<void (te::Plugin&)>;
+
+    void eq (te::Plugin& p, float loHz, float loDb, float midHz, float midDb, float hiHz, float hiDb)
+    {
+        if (auto* e = dynamic_cast<te::EqualiserPlugin*> (&p))
+        {
+            e->loFreq->setParameter (loHz, juce::sendNotification);   e->loGain->setParameter (loDb, juce::sendNotification);
+            e->midFreq1->setParameter (midHz, juce::sendNotification); e->midGain1->setParameter (midDb, juce::sendNotification);
+            e->midQ1->setParameter (1.0f, juce::sendNotification);
+            e->hiFreq->setParameter (hiHz, juce::sendNotification);   e->hiGain->setParameter (hiDb, juce::sendNotification);
+        }
+    }
+
+    void comp (te::Plugin& p, float thresholdDb, float ratio, float attackMs, float releaseMs, float outDb)
+    {
+        if (auto* c = dynamic_cast<te::CompressorPlugin*> (&p))
+        {
+            c->thresholdGain.setParameter (juce::Decibels::decibelsToGain (thresholdDb), juce::sendNotification);
+            c->ratio.setParameter (1.0f / ratio, juce::sendNotification);
+            c->attackMs.setParameter (attackMs, juce::sendNotification);
+            c->releaseMs.setParameter (releaseMs, juce::sendNotification);
+            c->outputDb.setParameter (outDb, juce::sendNotification);
+        }
+    }
+
+    void verb (te::Plugin& p, float room, float wet)
+    {
+        if (auto* r = dynamic_cast<te::ReverbPlugin*> (&p))
+        {
+            r->roomSizeParam->setParameter (room, juce::sendNotification);
+            r->wetParam->setParameter (wet, juce::sendNotification);
+        }
+    }
+
+    void gate (te::Plugin& p, float thresholdDb, float releaseMs)
+    {
+        if (auto* g = dynamic_cast<room99::fx::GatePlugin*> (&p))
+        {
+            g->threshold->setParameter (thresholdDb, juce::sendNotification);
+            g->release->setParameter (releaseMs, juce::sendNotification);
+        }
+    }
+
+    void amp (te::Plugin& p, int model, float drive, float tone)
+    {
+        if (auto* a = dynamic_cast<room99::fx::AmpPlugin*> (&p))
+        {
+            a->model->setParameter ((float) model, juce::sendNotification);
+            a->gain->setParameter (drive, juce::sendNotification);
+            a->tone->setParameter (tone, juce::sendNotification);
+        }
+    }
+
+    void chorus (te::Plugin& p, float mix, float depthMs, float speedHz)
+    {
+        if (auto* c = dynamic_cast<te::ChorusPlugin*> (&p))
+        {
+            c->mixProportion = mix;
+            c->depthMs = depthMs;
+            c->speedHz = speedHz;
+        }
+    }
+
+    void delay (te::Plugin& p, int ms, float feedbackDb, float mix)
+    {
+        if (auto* d = dynamic_cast<te::DelayPlugin*> (&p))
+        {
+            d->lengthMs = ms;
+            d->feedbackDb->setParameter (feedbackDb, juce::sendNotification);
+            d->mixProportion->setParameter (mix, juce::sendNotification);
+        }
+    }
+
+    std::vector<std::pair<const char*, Setup>> chainFor (const juce::String& instrument)
+    {
+        // Guitarra eléctrica directa: "<sonido>:<guitarra>". Las de pastillas sencillas (strat, tele)
+        // ya son brillantes; la Les Paul (humbuckers) es más oscura: se le abre el tono.
+        const auto sound = instrument.upToFirstOccurrenceOf (":", false, false);
+        const auto guitar = instrument.fromFirstOccurrenceOf (":", false, false);
+        const float toneFix = guitar == "lespaul" ? 0.15f : guitar == "tele" ? -0.08f : 0.0f;
+
+        if (sound == "w2e")   // limpio, cálido, con chorus, delay y mucha reverb (estilo wave to earth)
+            return { { "gate",       [] (auto& p) { gate (p, -65, 200); } },
+                     { "amp",        [toneFix] (auto& p) { amp (p, 0, 0.35f, 0.45f + toneFix); } },
+                     { "chorus",     [] (auto& p) { chorus (p, 0.35f, 3.0f, 0.6f); } },
+                     { "eq",         [] (auto& p) { eq (p, 100, -2, 2500, -1, 8000, -3); } },
+                     { "delay",      [] (auto& p) { delay (p, 320, -14, 0.15f); } },
+                     { "reverb",     [] (auto& p) { verb (p, 0.65f, 0.25f); } } };
+
+        if (sound == "nbt")   // distorsión grande y pegada, medios al frente (estilo Nothing But Thieves)
+            return { { "gate",       [] (auto& p) { gate (p, -50, 80); } },
+                     { "amp",        [toneFix] (auto& p) { amp (p, 2, 0.65f, 0.5f + toneFix); } },
+                     { "eq",         [] (auto& p) { eq (p, 100, -2, 900, 2, 7000, -1); } },
+                     { "delay",      [] (auto& p) { delay (p, 380, -18, 0.12f); } },
+                     { "reverb",     [] (auto& p) { verb (p, 0.45f, 0.12f); } } };
+
+        if (instrument == "voz")
+            return { { "gate",       [] (auto& p) { gate (p, -55, 150); } },
+                     { "eq",         [] (auto& p) { eq (p, 100, -6, 3000, 2, 10000, 2); } },
+                     { "compressor", [] (auto& p) { comp (p, -18, 3, 10, 120, 3); } },
+                     { "reverb",     [] (auto& p) { verb (p, 0.35f, 0.12f); } } };
+
+        if (instrument == "acustica")
+            return { { "eq",         [] (auto& p) { eq (p, 120, -4, 3000, 1.5f, 10000, 2); } },
+                     { "compressor", [] (auto& p) { comp (p, -16, 2.5f, 15, 150, 2); } },
+                     { "reverb",     [] (auto& p) { verb (p, 0.4f, 0.15f); } } };
+
+        if (instrument == "bajo")
+            return { { "gate",       [] (auto& p) { gate (p, -60, 150); } },
+                     { "amp",        [] (auto& p) { amp (p, 3, 0.4f, 0.45f); } },
+                     { "compressor", [] (auto& p) { comp (p, -20, 4, 20, 150, 4); } },
+                     { "eq",         [] (auto& p) { eq (p, 80, 3, 800, 1.5f, 5000, -2); } } };
+
+        if (instrument == "bateria")
+            return { { "eq",         [] (auto& p) { eq (p, 70, 3, 400, -3, 8000, 3); } },
+                     { "compressor", [] (auto& p) { comp (p, -16, 4, 5, 80, 3); } },
+                     { "reverb",     [] (auto& p) { verb (p, 0.3f, 0.1f); } } };
+
+        if (instrument == "piano")
+            return { { "eq",         [] (auto& p) { eq (p, 80, -2, 3000, 1, 10000, 1.5f); } },
+                     { "compressor", [] (auto& p) { comp (p, -14, 2, 20, 200, 2); } },
+                     { "reverb",     [] (auto& p) { verb (p, 0.5f, 0.18f); } } };
+
+        return {};
+    }
+}
+
+juce::var applyChain (te::AudioTrack& track, const juce::String& instrument)
+{
+    auto chain = chainFor (instrument);
+
+    if (chain.empty() || ! track.pluginList.canInsertPlugin())
+        return list (track);
+
+    for (auto* p : userPedals (track))
+        p->deleteFromParent();
+
+    for (auto& [type, setup] : chain)
+    {
+        auto plugin = createPedal (track.edit, type);
+
+        if (plugin == nullptr)
+            continue;
+
+        const auto index = track.pluginList.indexOf (track.getVolumePlugin());
+
+        if (auto inserted = track.pluginList.insertPlugin (plugin->state, index))
+            setup (*inserted);
+    }
+
+    track.state.setProperty ("room99Instrument", instrument, &track.edit.getUndoManager());
+    return list (track);
+}
+
 } // namespace room99::pedals
+

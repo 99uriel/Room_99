@@ -23,6 +23,9 @@ namespace room99::pedals
     juce::var setEnabled (te::AudioTrack&, const juce::String& pedalId, bool); // returns Pedal[]
     juce::var remove (te::AudioTrack&, const juce::String& pedalId);         // returns Pedal[]
     juce::var move (te::AudioTrack&, const juce::String& pedalId, int newIndex); // index among user pedals, returns Pedal[]
+    /** Replaces the track's pedals with a ready-made chain: voz, acustica, bajo, bateria, piano,
+        or an electric guitar sound and guitar: "w2e:strat", "nbt:lespaul" (strat, lespaul, tele). Returns Pedal[]. */
+    juce::var applyChain (te::AudioTrack&, const juce::String& instrument);
     void openEditor (te::AudioTrack&, const juce::String& pedalId);         // shows the VST3 editor window (no-op for built-ins)
     void scanVst3 (te::Engine&, std::function<void (juce::var)> done);      // scans the standard VST3 folders, then calls done(available(engine)) on the message thread; must not freeze the UI for long
 }

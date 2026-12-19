@@ -41,7 +41,7 @@ export function renderBoard() {
     pedals = []; pedalsFor = null;
     return;
   }
-  board.innerHTML = `<div class="bh"><small>CADENA DE</small><b id="chainName">${esc(t.name)}</b><span class="hint" id="chainHint"></span></div>
+  board.innerHTML = `<div class="bh"><small>CADENA DE</small><b id="chainName">${esc(t.name)}</b><button class="chip chainbtn" id="chainPreset" title="Pone una cadena de pedales lista para tu instrumento">Cadena lista ▾</button><span class="hint" id="chainHint"></span></div>
 <div class="peds">
   <span class="jack"></span><div class="cable"></div>
   <div class="pscroll" id="pscroll"></div>
@@ -173,6 +173,7 @@ board.addEventListener('click', (ev) => {
   if (!t) return;
   const tid = t.id;
   if (ev.target.closest('#addPedal')) { openPicker(ev.target.closest('#addPedal'), tid); return; }
+  if (ev.target.closest('#chainPreset')) { openChains(ev.target.closest('#chainPreset'), tid); return; }
   const fs = ev.target.closest('.fs');
   if (fs) {
     const p = pedalOf(fs);
@@ -196,6 +197,34 @@ board.addEventListener('dblclick', (ev) => {
   const p = pedalOf(ev.target);
   if (p && p.isExternal) call('openPedalEditor', store.selTrack, p.id);
 });
+
+// cadenas listas por instrumento
+const CHAINS = [
+  ['voz', 'Voz', 'puerta · EQ · compresor · reverb'],
+  ['w2e', 'Guitarra limpia', 'estilo wave to earth', true],
+  ['nbt', 'Guitarra con distorsión', 'estilo Nothing But Thieves', true],
+  ['acustica', 'Guitarra acústica', 'o eléctrica con ampli'],
+  ['bajo', 'Bajo', 'directo · Ampli 99 bajo'],
+  ['bateria', 'Batería', 'EQ · compresor · reverb'],
+  ['piano', 'Piano', 'EQ · compresor · reverb'],
+];
+const low = (l) => l.charAt(0).toLowerCase() + l.slice(1);
+function openChains(btn, tid) {
+  if (menuIsFor(btn)) { closeMenu(); return; }
+  const at = (() => { const r = btn.getBoundingClientRect(); return { x: r.left, y: r.bottom }; })();
+  const put = (k, l) => call('applyChain', tid, k).then((list) => { setPedals(tid, list); toast(`Listo: cadena de ${low(l)}`); });
+  const pick = (k, l) => {
+    if (!pedals.length) { put(k, l); return; }
+    openMenu(btn, [
+      { text: pedals.length === 1 ? 'Se quita el pedal que tienes ahora en esta pista.' : `Se quitan los ${pedals.length} pedales que tienes ahora en esta pista.` },
+      { label: `Sí, poner cadena de ${low(l)}`, onClick: () => put(k, l) },
+      { label: 'Cancelar' },
+    ], { at });
+  };
+  const guitar = (k, l) => openMenu(btn, [{ head: '¿CON QUÉ GUITARRA?' },
+    ...[['strat', 'Stratocaster'], ['lespaul', 'Les Paul'], ['tele', 'Telecaster']].map(([g, gl]) => ({ label: gl, onClick: () => pick(`${k}:${g}`, `${l} (${gl})`) }))], { at });
+  openMenu(btn, [{ head: 'CADENA LISTA PARA…' }, ...CHAINS.map(([k, l, d, g]) => ({ label: l, sub: d, keepOpen: !!g, onClick: () => (g ? guitar(k, l) : pick(k, l)) }))], { at });
+}
 
 // selector de pedales
 function openPicker(btn, tid) {

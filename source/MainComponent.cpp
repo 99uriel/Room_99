@@ -274,6 +274,18 @@ MainComponent::Browser::Options MainComponent::createBrowserOptions()
                 return room99::pedals::remove (t, argAt (a, 1).toString());
             });
         })
+        .withNativeFunction ("applyChain", [withTrack, &s] (const Args& a, Completion done)
+        {
+            withTrack (a, done, [&] (te::AudioTrack& t)
+            {
+                if (! s.canChangeStructure())
+                    return room99::pedals::list (t);
+
+                auto r = room99::pedals::applyChain (t, argAt (a, 1).toString());
+                s.save();
+                return r;
+            });
+        })
         .withNativeFunction ("movePedal", [withTrack, &s] (const Args& a, Completion done)
         {
             withTrack (a, done, [&] (te::AudioTrack& t)

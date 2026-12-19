@@ -362,3 +362,36 @@ svg{display:block}
 .vsw.on i{left:23px;background:var(--cream,#ecd8b8)}
 .vbtns{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:16px}
 .vbtns>:first-child{margin-right:auto}
+
+/* ── cadena lista ── */
+.bh .chainbtn{height:26px;padding:0 11px;font-size:12px;cursor:pointer;border-color:#47362a}
+.bh .chainbtn:hover{border-color:var(--ochre);color:var(--ochre)}
+
+/* ── prueba de nivel ── */
+.scr2{cursor:pointer}
+.scr2:hover{outline:1px solid #47362a}
+.lbox{width:520px}
+.lbox .msub{margin:-6px 0 16px;font-size:13.5px;color:#a8957a}
+.lmeter{position:relative;height:22px;border-radius:8px;background:#1a1310;overflow:hidden}
+.lzone{position:absolute;top:0;bottom:0;left:80%;width:10%;background:rgba(106,117,104,.45)}
+.lbar{position:absolute;left:0;top:5px;bottom:5px;width:0;border-radius:4px;background:var(--willow);transition:width .05s}
+.lbar.hot{background:var(--ochre)}
+.lbar.clip{background:#c0392b}
+.lmeter i{position:absolute;top:2px;bottom:2px;width:2px;background:var(--cream,#ecd8b8);left:0}
+.lscale{position:relative;height:16px;margin:4px 0 16px;font:11px var(--rock);color:#a8957a}
+.lscale span{position:absolute;transform:translateX(-50%)}
+.lscale span:nth-child(1){left:0;transform:none}
+.lscale span:nth-child(2){left:60%}
+.lscale span:nth-child(3){left:85%;color:#93a08f;white-space:nowrap}
+.lscale span:nth-child(4){right:0;transform:none}
+.lintro{font-size:14px;color:var(--tx);line-height:1.45;margin-bottom:18px}
+.lstep{display:flex;align-items:center;gap:16px;padding:14px 16px;border-radius:12px;background:#1a1310;margin-bottom:18px;font-size:15px;color:var(--tx)}
+.lstep b{font:700 34px var(--rock);color:#a8957a;min-width:40px;text-align:center}
+.lstep.go b{color:var(--ochre)}
+.lres{padding:14px 16px;border-radius:12px;background:#1a1310;border-left:4px solid var(--ochre);margin-bottom:10px}
+.lres.ok{border-color:var(--willow)}
+.lres.bad{border-color:#c0392b}
+.lres b{display:block;font:400 18px var(--cooper);color:var(--tx);margin-bottom:6px}
+.lres p{font-size:14px;line-height:1.45;color:var(--tx)}
+.lres small{display:block;margin-top:8px;font-size:12px;color:#a8957a}
+.lnoise{font-size:13px;color:#a8957a;line-height:1.4;margin-bottom:16px}

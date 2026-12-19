@@ -332,6 +332,7 @@ export function createMock(emit) {
     setOriginal(p) { Object.assign(st.original, p); return st; },
     cleanVoice() { return new Promise((r) => setTimeout(() => r({ error: 'Limpiar voz solo funciona en la app.' }), 600)); },
     discardCleaned() { return Promise.resolve({ ...st }); },
+    applyChain() { return Promise.resolve([]); },
     selectTake(id) {
       for (const t of st.tracks) {
         const c = t.clips.find((x) => x.id === id);
