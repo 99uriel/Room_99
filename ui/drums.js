@@ -2,6 +2,7 @@
 import { call } from './bridge.js';
 import { store, hooks, trackById } from './store.js';
 import { esc, toast } from './kit.js';
+import { readPlan, savePlan, applyPlan, isLocked, sectionAtBar, typeName } from './drumgen.js';
 
 // en el orden de la batería vista de frente: platillos arriba, bombo abajo
 export const PIECES = [
@@ -63,8 +64,14 @@ function cellHtml(note, step) {
   return `<span class="dc${beat}" data-n="${note}" data-s="${step}">${v ? `<i style="opacity:${(0.25 + 0.75 * v / 127).toFixed(2)}"></i>` : ''}</span>`;
 }
 
+// el plan del baterista: si existe, los compases que editas a mano quedan bloqueados
+const planOf = () => readPlan(trackById(tid));
+
 function render() {
   const t = trackById(tid);
+  const plan = planOf();
+  const locked = plan && isLocked(plan, bar);
+  const part = plan && bar < plan.sections.reduce((a, s) => a + s.bars, 0) ? typeName(plan.sections[sectionAtBar(plan, bar)].type) : '';
   const steps = data.steps;
   let grid = '';
   for (const [n, name] of PIECES) {
@@ -79,7 +86,7 @@ function render() {
       <h4>${esc(t?.name || 'Batería')}</h4>
       <div class="dnav">
         <button class="btn" data-a="prev" ${bar ? '' : 'disabled'} title="Compás anterior (←)">‹</button>
-        <b>Compás ${bar + 1}</b><small>de ${data.bars}</small>
+        <b>Compás ${bar + 1}</b><small>de ${data.bars}${part ? ' · ' + esc(part) : ''}</small>
         <button class="btn" data-a="next" ${bar < data.bars - 1 ? '' : 'disabled'} title="Compás siguiente (→)">›</button>
       </div>
       <div class="dseg" title="Con qué toca el baterista">
@@ -91,6 +98,7 @@ function render() {
     <div class="dbeat" style="grid-template-columns:${cols}">${beats}</div>
     <div class="dbtns">
       <button class="btn" data-a="listen">▶ Escuchar este compás</button>
+      ${plan ? `<button class="btn${locked ? ' on' : ''}" data-a="lock" title="${locked ? 'Al desbloquear, el baterista vuelve a tocar este compás a su manera' : 'El baterista no cambiará este compás'}">${locked ? '🔒 Bloqueado' : '🔓 Bloquear compás'}</button>` : ''}
       <span class="sp"></span>
       <button class="btn" data-a="copy" ${bar < data.bars - 1 ? '' : 'disabled'} title="Copia este compás en el siguiente y te lleva ahí">Copiar al siguiente →</button>
       <button class="btn pri" data-a="close">Listo</button>
@@ -107,10 +115,22 @@ async function onClick(e) {
   if (a === 'prev') go(bar - 1);
   else if (a === 'next') go(bar + 1);
   else if (a === 'close') close();
+  else if (a === 'lock') {
+    const plan = planOf();
+    if (!plan) return;
+    const sec = plan.sections[sectionAtBar(plan, bar)];
+    if (isLocked(plan, bar)) {
+      plan.locks = plan.locks.filter((b) => b !== bar);
+      if (sec && sec.lock) { toast('Toda esta parte está bloqueada: desbloquéala en el Baterista'); return; }
+      await applyPlan(tid, plan);   // vuelve a lo del baterista
+    } else { plan.locks.push(bar); await savePlan(tid, plan); hooks.applyState(await call('getState')); }
+    load();
+  }
   else if (a === 'sticks' || a === 'brushes') {
     hooks.applyState(await call('setDrumBrushes', tid, a === 'brushes'));
     load();
   } else if (a === 'copy') {
+    await lockBar(bar + 1);
     data = await call('copyDrumBar', tid, bar, bar + 1);
     bar += 1;
     refreshTrack();
@@ -153,9 +173,18 @@ async function onUp() {
   drag = null;
   d.c.removeEventListener('pointermove', onMove);
   const vel = d.moved ? d.cur : d.had ? 0 : d.v;
+  await lockBar(bar);
   data = await call('setDrumHit', tid, bar, d.step, d.note, vel);
   if (dlg) render();
   refreshTrack();
+}
+
+async function lockBar(b) {
+  const plan = planOf();
+  if (!plan || isLocked(plan, b)) return;
+  plan.locks.push(b);
+  await savePlan(tid, plan);
+  hooks.applyState(await call('getState'));
 }
 
 // los golpes también se dibujan en la línea de tiempo

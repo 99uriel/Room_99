@@ -455,3 +455,58 @@ svg{display:block}
 .dbeat .b{margin-left:6px}
 .dbtns{display:flex;align-items:center;gap:10px;margin-top:16px}
 .dbtns .sp{flex:1}
+
+/* ── baterista ── */
+.bbox{width:min(1180px,96vw);max-height:94vh;overflow:auto;padding:22px 24px}
+.bhd{display:flex;align-items:baseline;gap:14px;margin-bottom:14px}
+.bhd h4{margin:0;font-size:26px;color:var(--ochre)}
+.bhd span{color:var(--mu);font-size:13.5px}
+.bhd .bx{margin-left:auto;border:0;background:none;color:var(--mu);font-size:24px;cursor:pointer;line-height:1}
+.bmain{display:grid;grid-template-columns:1fr 360px;gap:18px}
+.bleft,.bright{min-width:0}
+.bright{padding-left:18px;border-left:1px solid #3a2c22}
+.bsecs{display:flex;gap:4px}
+.bsec{min-width:0;text-align:left;border-radius:10px;padding:8px 9px;background:#1a1310;border:1px solid #3a2c22;color:var(--tx);cursor:pointer;position:relative}
+.bsec b{display:block;font:400 13px "Franklin Gothic Medium",sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bsec small{display:block;font-size:11px;color:var(--mu);margin-top:2px;white-space:nowrap;overflow:hidden}
+.bsec .int{height:5px;border-radius:3px;background:#3a2c22;margin-top:7px;overflow:hidden}
+.bsec .int i{display:block;height:100%;background:linear-gradient(90deg,var(--willow),var(--ochre))}
+.bsec.sel{border-color:var(--ochre);background:#3a2516}
+.bsec .lk{position:absolute;right:6px;top:6px;font-size:10px}
+.bsec.add{flex:0 0 34px;text-align:center;font-size:18px;color:var(--ochre)}
+.bov{display:block;width:100%;height:150px;margin-top:10px;border-radius:12px;background:#140f0c}
+.bpart{margin-top:12px}
+.bph b{font:400 19px var(--cooper);color:var(--tx)}
+.bph small{margin-left:10px;font-size:12.5px;color:var(--mu)}
+.brow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid #3a2c22;font-size:14px;color:var(--tx)}
+.bph+.brow{margin-top:8px}
+.brow small{display:block;font-size:11.5px;color:var(--mu)}
+.bchips{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.bright>.bchips{justify-content:flex-start}
+.bchip{padding:6px 11px;border-radius:16px;background:#1a1310;border:1px solid #3a2c22;font:12.5px "Franklin Gothic Medium",sans-serif;color:#cdb999;cursor:pointer}
+.bchip.on{background:var(--ochre);border-color:var(--ochre);color:var(--heath)}
+.bstep{display:flex;align-items:center;gap:10px}
+.bstep b{font:700 16px var(--rock);color:var(--ochre);min-width:26px;text-align:center}
+.bstep .btn{min-width:34px;padding:4px 10px}
+.brange{width:170px;accent-color:var(--ochre)}
+.bscale{margin-top:7px;display:flex;justify-content:space-between;width:170px;font-size:10.5px;color:var(--mu)}
+.bbtns{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+.bbtns .sp{flex:1}
+.btn.on{border-color:var(--ochre);color:var(--ochre)}
+.btn.dangerish{color:#d08a7a}
+.bprop{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;background:#1a1310;border:1px solid #3a2c22;margin-top:8px;cursor:pointer}
+.bprop.on{border-color:var(--ochre);background:#3a2516}
+.bprop .l{width:32px;height:32px;flex:none;border-radius:50%;display:grid;place-items:center;font:400 16px var(--cooper);background:#3a2c22;color:var(--tx)}
+.bprop.on .l{background:var(--ochre);color:var(--heath)}
+.bprop>div{flex:1;min-width:0}
+.bprop b{font:400 14px "Franklin Gothic Medium",sans-serif;color:var(--tx)}
+.bprop small{display:block;color:var(--mu);font-size:11.5px;margin-top:2px}
+.bprop .mini{display:flex;align-items:flex-end;gap:1px;margin-top:6px;height:15px}
+.bprop .mini i{flex:1;max-width:6px;border-radius:1px;background:#6b5a45}
+.bprop.on .mini i{background:#a8743f}
+.bprop .play{width:30px;height:30px;flex:none;border-radius:50%;border:1px solid #6b4a2c;background:none;color:var(--ochre);font-size:11px;cursor:pointer}
+.bprop .play:hover{background:#3a2c22}
+input.brange{-webkit-appearance:none;appearance:none;height:6px;padding:0;border:0;border-radius:3px;outline:none;background-color:#3a2c22;background-image:linear-gradient(90deg,#6A7568,#BB7935);background-size:var(--v,50%) 100%;background-repeat:no-repeat}
+.brange::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:var(--cream);border:0;cursor:pointer}
+.btn.dangerish{background:none;border-color:#6b3a2c;color:#d08a7a}
+.btn.on{background:#3a2516}

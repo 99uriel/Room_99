@@ -85,6 +85,11 @@ public:
     juce::var setDrumHit (const juce::String& trackId, int bar, int step, int note, int velocity);
     juce::var copyDrumBar (const juce::String& trackId, int fromBar, int toBar);
     juce::var setDrumBrushes (const juce::String& trackId, bool brushes);
+    /** The generator's plan (sections, style, locks...), kept as JSON text on the track. */
+    juce::var setDrumPlan (const juce::String& trackId, const juce::String& plan);
+    /** Sets the clip to totalBars bars, replaces the notes of the listed bars with notes
+        ([beat, note, velocity] flattened, beats from the clip's start). One undo step. */
+    juce::var writeDrumBars (const juce::String& trackId, int totalBars, const juce::var& bars, const juce::var& notes);
     /** Plays this take and mutes the takes it overlaps on its track. Returns state. */
     juce::var selectTake (const juce::String& clipId);
     /** Copies of sesion.tracktionedit in <project>/respaldos, newest first: [{ file, modified }]. */

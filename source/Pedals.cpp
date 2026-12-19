@@ -758,6 +758,7 @@ namespace
         if (sound == "w2e")   // limpio, cálido, con chorus, delay y mucha reverb (estilo wave to earth)
             return { { "gate",       [] (auto& p) { gate (p, -65, 200); } },
                      { "amp",        [toneFix] (auto& p) { amp (p, 0, 0.35f, 0.45f + toneFix); } },
+                     { "compressor", [] (auto& p) { comp (p, -20, 2, 15, 150, 2); } },   // suave: empareja sin aplastar el ataque
                      { "chorus",     [] (auto& p) { chorus (p, 0.35f, 3.0f, 0.6f); } },
                      { "eq",         [] (auto& p) { eq (p, 100, -2, 2500, -1, 8000, -3); } },
                      { "delay",      [] (auto& p) { delay (p, 320, -14, 0.15f); } },

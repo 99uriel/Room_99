@@ -6,6 +6,8 @@ import { $, esc, clamp, fmtTime, fmtDb, dbToPos, panHtml, setPan, startDrag, ope
 import { setTrackProp, bindWheel } from './controls.js';
 import { openCleaner } from './cleaner.js';
 import { openDrums } from './drums.js';
+import { openDrummer } from './drummer.js';
+import { readPlan, STYLES } from './drumgen.js';
 
 const rows = $('#rows'), rin = $('#rin'), ruler = $('#ruler'), ticksEl = $('#ticks');
 const pill = $('#loopPill'), lstrip = $('#lstrip'), rph = $('#rph'), btnPlus = $('#btnPlus');
@@ -47,7 +49,9 @@ function subText(t) {
   if (t.drums) {
     const k = store.tick.kit;
     const how = t.drums.brushes ? 'escobillas' : 'baquetas';
-    return k < 0 ? 'Falta el kit de batería' : k < 1 ? `Preparando la batería… ${Math.round((k || 0) * 100)} %` : `Batería virtual · ${how}`;
+    const p = readPlan(t);
+    const style = p ? (STYLES.find((s) => s[0] === p.style) || [, ''])[1] + ' ' + p.variant : 'Batería virtual';
+    return k < 0 ? 'Falta el kit de batería' : k < 1 ? `Preparando la batería… ${Math.round((k || 0) * 100)} %` : `${style} · ${how}`;
   }
   const n = t.clips.length;
   const tomas = n === 0 ? 'Sin tomas' : n === 1 ? '1 toma' : n + ' tomas';
@@ -66,7 +70,7 @@ function clipHtml(c, t, L) {
   const w = (clamp(c.length, 0, L) / L) * 100;
   const s = c.id === store.selClip;
   return `<div class="clip${o ? ' o nolab' : ''}${t.drums ? ' dr' : ''}${s ? ' s' : ''}" data-cid="${esc(c.id)}" title="${t.drums ? 'Doble clic para editar los golpes' : esc(c.name)}" ` +
-    `style="left:${left.toFixed(4)}%;width:calc(${w.toFixed(4)}% - 3px)">${o ? '' : `<span class="cn">${esc(c.name)}</span>`}` +
+    `style="left:${left.toFixed(4)}%;width:calc(${w.toFixed(4)}% - 3px)">${o || t.drums ? '' : `<span class="cn">${esc(c.name)}</span>`}` +
     `${n > 1 ? `<span class="tk" data-act="takes" title="Elegir qué toma suena aquí">${n} tomas ▾</span>` : ''}</div>`;
 }
 
@@ -79,7 +83,7 @@ function trackHtml(t, L) {
   return `<div class="trk ${dr ? 'mine dr' : mine ? 'mine' : 'o'}${sel ? ' sel' : ''}" data-tid="${esc(t.id)}" style="height:${mine ? H_MINE : H_ORIG}px">
   <div class="th">
     <div class="info">
-      <div class="nm">${dr ? '<button class="arm drk" data-act="drums" title="Editar los golpes"></button>' : mine ? `<button class="arm${t.armed ? ' on' : ''}" data-act="arm" title="${t.armed ? 'Pista armada: R graba aquí' : 'Armar para grabar'}"></button>` : ''}<b class="tname" title="Doble clic para renombrar">${esc(t.name)}</b></div>
+      <div class="nm">${dr ? '<button class="arm drk" data-act="drummer" title="Baterista: estilo, propuestas y partes"></button>' : mine ? `<button class="arm${t.armed ? ' on' : ''}" data-act="arm" title="${t.armed ? 'Pista armada: R graba aquí' : 'Armar para grabar'}"></button>` : ''}<b class="tname" title="Doble clic para renombrar">${esc(t.name)}</b></div>
       ${mine ? `<span class="sub">${esc(subText(t))}</span>` : '<span class="otag">ORIGINAL</span>'}
       <div class="vrow"><div class="vol" title="Volumen · doble clic = 0 dB"><div style="width:${(dbToPos(t.volume) * 100).toFixed(2)}%"></div></div><span class="num vt">${fmtDb(t.volume)}</span></div>
     </div>
@@ -175,7 +179,9 @@ function drawOne({ id, wv, w, h }) {
   const { clip, track } = found;
   if (track.drums) {
     const sig = `${w}x${h}@${window.devicePixelRatio || 1}|${track.drums.hits.length}|${clip.length}|${clip.id === store.selClip}|${track.drums.hits.slice(0, 60).join()}`;
-    if (sig !== wv.sig) { wv.sig = sig; paintDrums(wv.cv, w, h, track.drums.hits, clip.length, clip.id === store.selClip); }
+    const plan = readPlan(track);
+    const sig2 = sig + (track.drums.plan || '').length + (plan ? plan.sections.map((s) => s.type + s.bars + s.lock).join() : '');
+    if (sig2 !== wv.sig) { wv.sig = sig2; paintDrums(wv.cv, w, h, track.drums.hits, clip.length, clip.id === store.selClip, plan); }
     return;
   }
   const key = peakKey(clip);
@@ -200,16 +206,29 @@ function drawOne({ id, wv, w, h }) {
   paint(wv.cv, w, h, dpr, e.data, color);
 }
 
+const TYPE_NAMES = { intro: 'Intro', verso: 'Verso', precoro: 'Pre-coro', coro: 'Coro', puente: 'Puente', final: 'Final' };
 // golpes de la batería: platillos arriba, tarola en medio, bombo abajo
 const ROW = { 49: 0, 57: 0, 51: 0.12, 53: 0.12, 42: 0.25, 46: 0.25, 44: 0.25, 48: 0.5, 45: 0.58, 43: 0.66, 38: 0.42, 37: 0.42, 36: 0.86 };
-function paintDrums(cv, w, h, hits, len, sel) {
+function paintDrums(cv, w, h, hits, len, sel, plan) {
   const dpr = window.devicePixelRatio || 1;
   cv.width = Math.max(1, Math.round(w * dpr));
   cv.height = Math.max(1, Math.round(h * dpr));
   const x = cv.getContext('2d', { willReadFrequently: true });
   x.setTransform(dpr, 0, 0, dpr, 0, 0);
   const col = sel ? COL_SEL : COL_MINE;
-  const pad = 6, ih = h - pad * 2 - 6;
+  const pad = plan ? 18 : 6, ih = h - pad - 12;
+  if (plan) {
+    const total = plan.sections.reduce((a, s) => a + s.bars, 0);
+    let b = 0;
+    x.font = '11px "Franklin Gothic Medium", sans-serif';
+    for (const s of plan.sections) {
+      const x0 = Math.round((b / total) * w);
+      if (b) { x.fillStyle = 'rgba(236,216,184,.18)'; x.fillRect(x0, 0, 1, h); }
+      x.fillStyle = 'rgba(236,216,184,.55)';
+      if ((s.bars / total) * w > 34) x.fillText(TYPE_NAMES[s.type] + (s.lock ? ' 🔒' : ''), x0 + 5, 13);
+      b += s.bars;
+    }
+  }
   for (let i = 0; i + 2 < hits.length; i += 3) {
     const t = hits[i], n = hits[i + 1], v = hits[i + 2];
     const r = ROW[n] ?? 0.5;
@@ -360,7 +379,7 @@ rin.addEventListener('click', (ev) => {
     if (act === 'mute') setTrackProp(id, 'mute', !t.mute);
     else if (act === 'solo') setTrackProp(id, 'solo', !t.solo);
     else if (act === 'arm') setTrackProp(id, 'arm', !t.armed);
-    else if (act === 'drums') openDrums(id, store.tick.position);
+    else if (act === 'drummer') openDrummer(id, { atSec: store.tick.position });
     return;
   }
   const clipEl = ev.target.closest('.clip[data-cid]');
@@ -397,7 +416,10 @@ rin.addEventListener('contextmenu', (ev) => {
     if (tr && tr.drums) {
       ev.preventDefault();
       const at = secAt(ev.clientX);
-      openMenu(clipEl, [{ label: 'Editar golpes…', onClick: () => openDrums(tr.id, at) }], { at: { x: ev.clientX, y: ev.clientY } });
+      openMenu(clipEl, [
+        { label: 'Baterista…', sub: 'estilo y partes', onClick: () => openDrummer(tr.id, { atSec: at }) },
+        { label: 'Editar golpes de este compás…', onClick: () => openDrums(tr.id, at) },
+      ], { at: { x: ev.clientX, y: ev.clientY } });
       return;
     }
     if (!tr || tr.kind !== 'mine') return;
@@ -498,7 +520,10 @@ function addDrums() {
     const nt = st && st.tracks && st.tracks.find((t) => !before.has(t.id));
     if (nt) store.selTrack = nt.id;
     hooks.applyState(st);
-    if (nt) rin.querySelector(`.trk[data-tid="${CSS.escape(nt.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    if (nt) {
+      rin.querySelector(`.trk[data-tid="${CSS.escape(nt.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+      openDrummer(nt.id, { fresh: true });
+    }
   });
 }
 btnPlus.addEventListener('click', () => {

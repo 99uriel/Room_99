@@ -827,7 +827,8 @@ juce::var Session::trackToVar (te::AudioTrack& t) const
                 hits.add (n->getVelocity());
             }
         }
-        drums = makeObject ({ { "brushes", dp->brushes.get() }, { "hits", hits } });
+        drums = makeObject ({ { "brushes", dp->brushes.get() }, { "hits", hits },
+                              { "plan", t.state.getProperty ("room99DrumPlan").toString() } });
     }
 
     return makeObject ({ { "id",     t.itemID.toString() },
@@ -1466,6 +1467,65 @@ juce::var Session::copyDrumBar (const juce::String& trackId, int fromBar, int to
     }
 
     return getDrumBar (trackId, toBar);
+}
+
+juce::var Session::setDrumPlan (const juce::String& trackId, const juce::String& plan)
+{
+    if (auto t = findTrack (trackId); t != nullptr && drumPluginOf (*t) != nullptr)
+    {
+        t->state.setProperty ("room99DrumPlan", plan, nullptr);   // not undoable: the notes are
+        markChanged();
+    }
+
+    return makeObject ({ { "ok", true } });
+}
+
+juce::var Session::writeDrumBars (const juce::String& trackId, int totalBars, const juce::var& bars, const juce::var& notes)
+{
+    auto t = findTrack (trackId);
+    auto mc = t != nullptr ? drumClipOf (*t) : nullptr;
+
+    if (mc == nullptr || ! canChangeStructure())
+        return getState();
+
+    auto& ts = edit->tempoSequence;
+    const int bpb = std::max (1, ts.getTimeSig (0)->numerator.get());
+    totalBars = juce::jlimit (1, 2000, totalBars);
+    auto& um = edit->getUndoManager();
+    um.beginNewTransaction();
+
+    auto start = mc->getPosition().getStart();
+    auto end = ts.toTime (ts.toBeats (start) + te::BeatDuration::fromBeats (totalBars * bpb));
+    if (std::abs ((end - mc->getPosition().getEnd()).inSeconds()) > 0.001)
+        mc->setEnd (end, true);
+
+    std::vector<bool> replace ((size_t) totalBars + 1, false);
+    if (auto* arr = bars.getArray())
+        for (auto& b : *arr)
+            if ((int) b >= 0 && (int) b < totalBars)
+                replace[(size_t) (int) b] = true;
+
+    auto& seq = mc->getSequence();
+    for (auto n : juce::Array<te::MidiNote*> (seq.getNotes()))
+    {
+        // a note a hair early (humanized) belongs to the bar it leads into
+        const int bar = (int) std::floor ((n->getStartBeat().inBeats() + 0.125) / bpb);
+        if (bar >= totalBars || replace[(size_t) bar])
+            seq.removeNote (*n, &um);
+    }
+
+    if (auto* arr = notes.getArray())
+        for (int i = 0; i + 2 < arr->size(); i += 3)
+        {
+            const double beat = std::max (0.0, (double) (*arr)[i]);
+            const int note = (int) (*arr)[i + 1], vel = juce::jlimit (1, 127, (int) (*arr)[i + 2]);
+            const int bar = (int) std::floor ((beat + 0.125) / bpb);
+            if (bar < totalBars && replace[(size_t) bar])
+                seq.addNote (note, te::BeatPosition::fromBeats (beat), te::BeatDuration::fromBeats (0.25), vel, 0, &um);
+        }
+
+    markChanged();
+    return getState();
 }
 
 juce::var Session::setDrumBrushes (const juce::String& trackId, bool brushes)
