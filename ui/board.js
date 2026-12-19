@@ -93,7 +93,7 @@ function pedalHtml(p, i) {
   return `<div class="ped${c.dk ? ' dk' : ''}${p.enabled ? '' : ' off'}" data-pid="${esc(p.id)}" data-ci="${i}" ` +
     `style="background:${c.bg};color:${c.fg}" title="Toca el pedal para verlo en grande">` +
     `<div class="pn" draggable="true" title="Arrastra para cambiar el orden"><em>${i + 1}</em><span class="pname">${esc(p.name)}</span><span class="pled${p.enabled ? '' : ' off'}"></span></div>` +
-    `${knobs}<span class="popen">ver en grande</span><button class="fs" title="${p.enabled ? 'Apagar' : 'Encender'} pedal"></button><button class="px" title="Quitar pedal">×</button></div>`;
+    `${knobs}<button class="fs" title="${p.enabled ? 'Apagar' : 'Encender'} pedal"></button><button class="px" title="Quitar pedal">×</button></div>`;
 }
 
 function drawPedals() {
