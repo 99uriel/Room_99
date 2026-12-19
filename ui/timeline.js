@@ -4,6 +4,7 @@ import { call } from './bridge.js';
 import { store, hooks, trackById, clipById } from './store.js';
 import { $, esc, clamp, fmtTime, fmtDb, dbToPos, panHtml, setPan, startDrag, openMenu, menuIsFor, closeMenu, toast } from './kit.js';
 import { setTrackProp, bindWheel } from './controls.js';
+import { openCleaner } from './cleaner.js';
 
 const rows = $('#rows'), rin = $('#rin'), ruler = $('#ruler'), ticksEl = $('#ticks');
 const pill = $('#loopPill'), lstrip = $('#lstrip'), rph = $('#rph'), btnPlus = $('#btnPlus');
@@ -356,6 +357,17 @@ rin.addEventListener('dblclick', (ev) => {
 });
 
 rin.addEventListener('contextmenu', (ev) => {
+  const clipEl = ev.target.closest('.clip[data-cid]');
+  if (clipEl) {
+    const tr = trackById(clipEl.closest('.trk')?.dataset.tid);
+    if (!tr || tr.kind !== 'mine') return;
+    ev.preventDefault();
+    const cid = clipEl.dataset.cid;
+    selectClip(cid);
+    hooks.selectTrack(tr.id);
+    openMenu(clipEl, [{ label: 'Limpiar voz…', onClick: () => openCleaner(cid) }], { at: { x: ev.clientX, y: ev.clientY } });
+    return;
+  }
   const th = ev.target.closest('.th');
   if (!th) return;
   ev.preventDefault();

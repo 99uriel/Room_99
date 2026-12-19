@@ -2,6 +2,7 @@
 #include "Pedals.h"
 #include "Export.h"
 #include "master/Master.h"
+#include "voice/Cleaner.h"
 #include "BuildPaths.h"
 
 namespace
@@ -1197,6 +1198,85 @@ juce::var Session::setOriginal (const juce::var& settings)
     return getState();
 }
 
+void Session::cleanVoice (const juce::String& clipId, const juce::var& options, std::function<void (juce::var)> done)
+{
+    auto clip = dynamic_cast<te::WaveAudioClip*> (te::findClipForID (*edit, te::EditItemID::fromString (clipId)));
+    auto fail = [&] (const juce::String& why) { done (makeObject ({ { "error", why } })); };
+
+    if (clip == nullptr || clip->getClipTrack() == nullptr)
+        return fail ("No encuentro esa toma.");
+
+    if (isRecording() || ! canChangeStructure())
+        return fail (text ("Ahorita no se puede: termina de grabar o exportar."));
+
+    room99::voice::Options o;
+    o.noise    = (bool) options.getProperty ("noise", true);
+    o.echo     = (bool) options.getProperty ("echo", false);
+    o.level    = (bool) options.getProperty ("level", true);
+    o.strength = (int)  options.getProperty ("strength", 1);
+
+    if (! (o.noise || o.echo || o.level))
+        return fail (text ("Elige al menos una opción."));
+
+    auto source = clip->getOriginalFile();
+    auto pos = clip->getPosition();
+    auto dest = source.getParentDirectory().getNonexistentChildFile (clip->getName() + " (limpia)", ".wav", false);
+    auto track = clip->getClipTrack()->itemID;
+    auto name = clip->getName();
+    auto gainDb = clip->getGainDB();
+    auto& formats = engine.getAudioFileFormatManager().readFormatManager;
+
+    cleaning = true;
+
+    ioPool.addJob ([=, &formats, done = std::move (done), weak = juce::WeakReference<Session> (this)]
+    {
+        auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
+        auto err = room99::voice::clean (formats, source, pos.getOffset().inSeconds(), pos.getLength().inSeconds(),
+                                         o, dest, [job] { return job != nullptr && job->shouldExit(); });
+
+        juce::MessageManager::callAsync ([=]
+        {
+            auto* s = weak.get();
+
+            if (s == nullptr)
+                return;
+
+            s->cleaning = false;
+
+            if (err.isNotEmpty() || ! dest.existsAsFile())
+            {
+                dest.deleteFile();
+                done (makeObject ({ { "error", err.isNotEmpty() ? err : juce::String ("No se pudo limpiar.") } }));
+                return;
+            }
+
+            auto t = dynamic_cast<te::ClipTrack*> (te::findTrackForID (*s->edit, track));
+            te::ClipPosition p { { pos.getStart(), pos.getLength() }, {} };
+            auto c = t != nullptr ? t->insertWaveClip (name + " (limpia)", dest, p, false) : nullptr;
+
+            if (c == nullptr)
+            {
+                done (makeObject ({ { "error", text ("No pude poner la voz limpia en la pista.") } }));
+                return;
+            }
+
+            c->setGainDB (gainDb);
+            auto r = s->selectTake (c->itemID.toString());
+            r.getDynamicObject()->setProperty ("clip", c->itemID.toString());
+            done (r);
+        });
+    });
+}
+
+juce::var Session::discardCleaned (const juce::String& cleanClipId, const juce::String& originalClipId)
+{
+    if (auto c = te::findClipForID (*edit, te::EditItemID::fromString (cleanClipId)))
+        if (c->getName().endsWith ("(limpia)") && ! isRecording())
+            c->removeFromParent();
+
+    return selectTake (originalClipId);
+}
+
 juce::var Session::selectTake (const juce::String& clipId)
 {
     auto clip = te::findClipForID (*edit, te::EditItemID::fromString (clipId));
@@ -1276,6 +1356,12 @@ bool Session::canChangeStructure()
     if (importing)
     {
         toast (text ("Espera a que terminen de copiarse las pistas."));
+        return false;
+    }
+
+    if (cleaning)
+    {
+        toast (text ("Espera a que termine de limpiar la voz."));
         return false;
     }
 

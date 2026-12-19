@@ -330,6 +330,8 @@ export function createMock(emit) {
     setMaster(p) { Object.assign(st.master, p); if (p.preset) Object.assign(st.master, { calido: { bass: 1.5, mid: 0, treble: -1, glue: .4, width: 1.05 } }[p.preset] || {}); return st; },
     calibrateMaster() { return new Promise((r) => setTimeout(() => { Object.assign(st.master, { on: true, preset: 'calido', bass: 1.5, treble: -1, glue: .4, width: 1.05, calibrated: true }); r({ ...st, result: { lufs: -14 } }); }, 900)); },
     setOriginal(p) { Object.assign(st.original, p); return st; },
+    cleanVoice() { return new Promise((r) => setTimeout(() => r({ error: 'Limpiar voz solo funciona en la app.' }), 600)); },
+    discardCleaned() { return Promise.resolve({ ...st }); },
     selectTake(id) {
       for (const t of st.tracks) {
         const c = t.clips.find((x) => x.id === id);

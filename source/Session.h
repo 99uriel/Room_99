@@ -71,6 +71,12 @@ public:
     void calibrateMaster (bool choosePreset, std::function<void (juce::var)> done);
     /** { pitch: semitones -6..6, speed: 0.5..1.0 } for every original track. Returns state. */
     juce::var setOriginal (const juce::var& settings);
+    /** Cleans a take's voice into a new take over it (the original stays, muted).
+        options { noise, echo, level, strength 0..2 }; done gets state plus { clip } or { error }. */
+    void cleanVoice (const juce::String& clipId, const juce::var& options, std::function<void (juce::var)> done);
+    /** Removes a take made by cleanVoice and plays the original again. Returns state. */
+    juce::var discardCleaned (const juce::String& cleanClipId, const juce::String& originalClipId);
+    bool isCleaning() const noexcept                        { return cleaning; }
     /** Plays this take and mutes the takes it overlaps on its track. Returns state. */
     juce::var selectTake (const juce::String& clipId);
     /** Copies of sesion.tracktionedit in <project>/respaldos, newest first: [{ file, modified }]. */
@@ -110,7 +116,7 @@ private:
     juce::String currentInput;          // Tracktion's device name, e.g. "Input channel 1"
     te::EditItemID armedTrackId;        // the track the user armed, kept across device changes
     bool singMode = false;
-    bool exporting = false, importing = false, choosingFiles = false, isShutDown = false;
+    bool exporting = false, importing = false, cleaning = false, choosingFiles = false, isShutDown = false;
 
     te::LevelMeasurer::Client inputMeterClient, outputMeterClient;
     juce::WeakReference<te::LevelMeasurer> meteredInput, meteredOutput;
