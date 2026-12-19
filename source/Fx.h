@@ -1,8 +1,9 @@
 #pragma once
 #include <tracktion_engine/tracktion_engine.h>
+#include "NamHost.h"
 
 /*  Room 99's own pedals: an amp simulator (with cabinet) for guitar and bass played direct,
-    and a noise gate. Register them before any Edit loads. */
+    a Neural Amp Modeler player for .nam amp profiles, and a noise gate. Register them before any Edit loads. */
 namespace room99::fx
 {
     namespace te = tracktion;
@@ -42,6 +43,51 @@ namespace room99::fx
         juce::IIRFilter inHp[maxCh], pre[maxCh], lowShelf[maxCh], highShelf[maxCh], scoop[maxCh],
                         cabHp[maxCh], cabRes[maxCh], cabMid[maxCh], cabLp1[maxCh], cabLp2[maxCh];
         void updateFilters (int m, float t);
+    };
+
+
+    /*  Ampli NAM: plays a Neural Amp Modeler profile (.nam) picked from the perfiles/ folder.
+        The profile is chosen by file name (state property "profile"); it is loaded on the
+        message thread and swapped in under a lock, so playback never waits for it. */
+    class NamPlugin  : public te::Plugin
+    {
+    public:
+        NamPlugin (te::PluginCreationInfo);
+        ~NamPlugin() override;
+
+        static const char* xmlTypeName;
+        static const char* getPluginName()                  { return "Ampli NAM"; }
+        static juce::File profilesFolder();
+        static juce::Array<juce::File> profileFiles();      // *.nam in profilesFolder(), sorted by name
+
+        juce::String getName() const override               { return "Ampli NAM"; }
+        juce::String getPluginType() override               { return xmlTypeName; }
+        juce::String getShortName (int) override            { return "NAM"; }
+        juce::String getSelectableDescription() override    { return getName(); }
+        int getNumOutputChannelsGivenInputs (int) override  { return 2; }
+        BusLayout getBusses() const override                { return BusLayout::singleStereoInOut(); }
+
+        void initialise (const te::PluginInitialisationInfo&) override;
+        void deinitialise() override {}
+        void reset() override;
+        void applyToBuffer (const te::PluginRenderContext&) override;
+
+        juce::String status() const                         { return statusText; }   // profile name, or why it didn't load
+
+        juce::CachedValue<juce::String> profileValue;
+        juce::CachedValue<float> inputValue, outputValue, cabValue;
+        te::AutomatableParameter::Ptr input, output, cab;
+
+    private:
+        juce::SpinLock lock;
+        std::unique_ptr<room99::nam::Profile> profile;
+        juce::String statusText, loadedName;
+        double loadedRate = 0.0;
+        int loadedBlock = 0;
+        juce::IIRFilter cabHp, cabRes, cabMid, cabLp1, cabLp2;
+
+        void reload();
+        void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
     };
 
     class GatePlugin  : public te::Plugin

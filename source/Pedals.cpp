@@ -30,12 +30,13 @@ struct BuiltInType
     const char* xmlType;  // Tracktion's xmlTypeName for the plugin
 };
 
-const std::array<BuiltInType, 8>& builtInTypes()
+const std::array<BuiltInType, 9>& builtInTypes()
 {
     // Function-local so the xmlTypeName pointers (defined in Tracktion's sources) are read after start-up.
-    static const std::array<BuiltInType, 8> types
+    static const std::array<BuiltInType, 9> types
     {{
         { "amp",        "Ampli 99",  room99::fx::AmpPlugin::xmlTypeName },
+        { "nam",        "Ampli NAM", room99::fx::NamPlugin::xmlTypeName },
         { "gate",       "Noise Gate", room99::fx::GatePlugin::xmlTypeName },
         { "eq",         "EQ",        te::EqualiserPlugin::xmlTypeName },
         { "compressor", "Compresor", te::CompressorPlugin::xmlTypeName },
@@ -128,6 +129,35 @@ std::vector<Knob> knobsFor (te::Plugin& plugin)
         auto type = parameterKnob (*amp->model, "Tipo");
         type.set = [p = amp->model] (float v) { p->setParameter ((float) juce::roundToInt (v), juce::sendNotification); };
         return { type, parameterKnob (*amp->gain, "Gain"), parameterKnob (*amp->tone, "Tono") };
+    }
+
+    if (auto* nam = dynamic_cast<room99::fx::NamPlugin*> (&plugin))
+    {
+        // "Perfil" steps through the .nam files in the perfiles/ folder; the plugin keeps the file name.
+        const auto files = room99::fx::NamPlugin::profileFiles();
+        Knob profile;
+        profile.id = "profile";
+        profile.name = "Perfil";
+        profile.range = { 0.0f, (float) juce::jmax (1, files.size() - 1), 1.0f };
+        profile.get = [nam, files]
+        {
+            for (int i = 0; i < files.size(); ++i)
+                if (files[i].getFileName() == nam->profileValue.get())
+                    return (float) i;
+            return 0.0f;
+        };
+        profile.set = [nam, files] (float v)
+        {
+            const auto i = juce::jlimit (0, files.size() - 1, juce::roundToInt (v));
+            if (i >= 0 && files[i].getFileName() != nam->profileValue.get())
+                nam->profileValue = files[i].getFileName();
+        };
+        profile.text = [nam, n = files.size()]
+        {
+            return n == 0 ? juce::String ("Sin perfiles") : nam->status();
+        };
+        return { profile, parameterKnob (*nam->input, "Entrada"), parameterKnob (*nam->output, "Salida"),
+                 parameterKnob (*nam->cab, "Gabinete") };
     }
 
     if (auto* gate = dynamic_cast<room99::fx::GatePlugin*> (&plugin))

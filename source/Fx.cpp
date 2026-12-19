@@ -1,14 +1,17 @@
 #include "Fx.h"
+#include "BuildPaths.h"
 
 namespace room99::fx
 {
 const char* AmpPlugin::xmlTypeName  = "room99amp";
 const char* GatePlugin::xmlTypeName = "room99gate";
+const char* NamPlugin::xmlTypeName  = "room99nam";
 
 void registerPlugins (te::Engine& engine)
 {
     engine.getPluginManager().createBuiltInType<AmpPlugin>();
     engine.getPluginManager().createBuiltInType<GatePlugin>();
+    engine.getPluginManager().createBuiltInType<NamPlugin>();
 }
 
 namespace
@@ -136,6 +139,159 @@ void AmpPlugin::applyToBuffer (const te::PluginRenderContext& fc)
         for (auto* f : { lowShelf, highShelf, scoop, cabHp, cabRes, cabMid, cabLp1, cabLp2 })
             f[c].processSamples (x, n);
     }
+}
+
+//==============================================================================
+juce::File NamPlugin::profilesFolder()
+{
+    return juce::File (juce::String::fromUTF8 (ROOM99_PROFILES_DIR));
+}
+
+juce::Array<juce::File> NamPlugin::profileFiles()
+{
+    auto files = profilesFolder().findChildFiles (juce::File::findFiles, false, "*.nam");
+    std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b)
+               { return a.getFileName().compareNatural (b.getFileName()) < 0; });
+    return files;
+}
+
+NamPlugin::NamPlugin (te::PluginCreationInfo info)  : Plugin (info)
+{
+    auto attach = [this] (juce::CachedValue<float>& v, te::AutomatableParameter::Ptr& param, const char* id, const juce::String& name,
+                          juce::NormalisableRange<float> range, float def, std::function<juce::String (float)> toText)
+    {
+        v.referTo (state, id, getUndoManager(), def);
+        param = addParam (id, name, range, std::move (toText), {});
+        param->attachToCurrentValue (v);
+    };
+    const auto db = [] (float v)
+    {
+        auto t = juce::String (v, 1);
+        return (v > 0.05f ? "+" + t : t.replace ("-", juce::String::fromUTF8 ("\xe2\x88\x92"))) + " dB";
+    };
+    attach (inputValue,  input,  "input",  "Entrada", { -12.0f, 12.0f }, 0.0f, db);
+    attach (outputValue, output, "output", "Salida",  { -24.0f, 12.0f }, 0.0f, db);
+    attach (cabValue,    cab,    "cab",    "Gabinete", { 0.0f, 1.0f, 1.0f }, 0.0f,
+            [] (float v) { return juce::String::fromUTF8 (v > 0.5f ? "S\xc3\xad" : "No"); });
+    profileValue.referTo (state, "profile", getUndoManager(), {});
+}
+
+NamPlugin::~NamPlugin()
+{
+    notifyListenersOfDeletion();
+    for (auto* p : { input.get(), output.get(), cab.get() })
+        p->detachFromCurrentValue();
+}
+
+void NamPlugin::initialise (const te::PluginInitialisationInfo& info)
+{
+    const auto sr = info.sampleRate;
+    const auto d = models[0];   // the clean amp's cabinet: a speaker for profiles recorded without one
+
+    cabHp.setCoefficients  (juce::IIRCoefficients::makeHighPass (sr, d.cabHp, 0.707));
+    cabRes.setCoefficients (juce::IIRCoefficients::makePeakFilter (sr, d.resHz, 1.4, juce::Decibels::decibelsToGain (3.0f)));
+    cabMid.setCoefficients (juce::IIRCoefficients::makePeakFilter (sr, d.midHz, 1.2, juce::Decibels::decibelsToGain (d.midDb)));
+    cabLp1.setCoefficients (juce::IIRCoefficients::makeLowPass (sr, d.cabLp, 0.707));
+    cabLp2.setCoefficients (juce::IIRCoefficients::makeLowPass (sr, d.cabLp * 1.2, 0.6));
+    reset();
+
+    if (sr != loadedRate || info.blockSizeSamples > loadedBlock)
+        reload();
+}
+
+void NamPlugin::reset()
+{
+    for (auto* f : { &cabHp, &cabRes, &cabMid, &cabLp1, &cabLp2 })
+        f->reset();
+}
+
+void NamPlugin::valueTreePropertyChanged (juce::ValueTree& v, const juce::Identifier& id)
+{
+    Plugin::valueTreePropertyChanged (v, id);
+
+    if (v == state && id.toString() == "profile" && profileValue.get() != loadedName)
+        juce::MessageManager::callAsync ([self = Plugin::Ptr (this)]
+                                         { static_cast<NamPlugin*> (self.get())->reload(); });
+}
+
+void NamPlugin::reload()
+{
+    auto name = profileValue.get();
+
+    if (name.isEmpty())   // a new pedal starts on the first profile in the folder
+        if (auto files = profileFiles(); ! files.isEmpty())
+        {
+            name = files[0].getFileName();
+            loadedName = name;
+            state.setProperty ("profile", name, nullptr);
+        }
+
+    const auto rate = sampleRate;
+    const auto block = juce::jmax (512, blockSizeSamples);
+    std::unique_ptr<room99::nam::Profile> next;
+    juce::String text;
+
+    if (name.isEmpty())
+    {
+        text = juce::String::fromUTF8 ("Elige un perfil");
+    }
+    else
+    {
+        const auto file = profilesFolder().getChildFile (name);
+        std::string error;
+
+        if (! file.existsAsFile())
+            text = "No encuentro " + file.getFileNameWithoutExtension();
+        else if ((next = room99::nam::Profile::load (file.getFullPathName().toWideCharPointer(), rate, block, error)) == nullptr)
+            text = juce::String::fromUTF8 (error.c_str());
+        else
+            text = file.getFileNameWithoutExtension();
+    }
+
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        std::swap (profile, next);
+    }
+
+    statusText = text;
+    loadedName = name;
+    loadedRate = rate;
+    loadedBlock = block;
+    changed();
+}   // the old profile is freed here, outside the lock
+
+void NamPlugin::applyToBuffer (const te::PluginRenderContext& fc)
+{
+    if (fc.destBuffer == nullptr)
+        return;
+
+    auto& buf = *fc.destBuffer;
+    const int n = fc.bufferNumSamples, numCh = juce::jmin (2, buf.getNumChannels());
+
+    if (numCh == 0)
+        return;
+
+    const juce::SpinLock::ScopedTryLockType sl (lock);
+
+    if (! sl.isLocked() || profile == nullptr)
+        return;   // no profile (or one is being swapped in): the guitar passes through clean
+
+    float* x = buf.getWritePointer (0, fc.bufferStartSample);
+
+    if (numCh > 1)
+        juce::FloatVectorOperations::add (x, buf.getReadPointer (1, fc.bufferStartSample), n);
+
+    juce::FloatVectorOperations::multiply (x, juce::Decibels::decibelsToGain (input->getCurrentValue()) * (numCh > 1 ? 0.5f : 1.0f), n);
+    profile->process (x, n);
+
+    if (cab->getCurrentValue() > 0.5f)
+        for (auto* f : { &cabHp, &cabRes, &cabMid, &cabLp1, &cabLp2 })
+            f->processSamples (x, n);
+
+    juce::FloatVectorOperations::multiply (x, profile->normalisingGain() * juce::Decibels::decibelsToGain (output->getCurrentValue()), n);
+
+    if (numCh > 1)
+        buf.copyFrom (1, fc.bufferStartSample, x, n);
 }
 
 //==============================================================================

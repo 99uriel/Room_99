@@ -33,6 +33,17 @@ file(GLOB ROOM99_SOURCES CONFIGURE_DEPENDS source/*.cpp source/*.h source/assist
      source/tuner/*.cpp source/tuner/*.h source/keydetect/*.cpp source/keydetect/*.h)
 target_sources(Room99 PRIVATE ${ROOM99_SOURCES})
 
+# Neural Amp Modeler (MIT) with Eigen (MPL-2.0) and AudioDSPTools (MIT), from third_party/nam.
+# Built straight into the app so the model registrars in its sources are linked in.
+set(NAM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nam")
+file(GLOB NAM_SOURCES CONFIGURE_DEPENDS "${NAM_DIR}/core/NAM/*.cpp" "${NAM_DIR}/core/NAM/wavenet/*.cpp")
+target_sources(Room99 PRIVATE ${NAM_SOURCES})
+target_include_directories(Room99 SYSTEM PRIVATE
+    "${NAM_DIR}/core" "${NAM_DIR}/core/NAM" "${NAM_DIR}/core/Dependencies/nlohmann" "${NAM_DIR}/eigen" "${NAM_DIR}/dsptools")
+set_source_files_properties(${NAM_SOURCES} source/NamHost.cpp PROPERTIES
+    COMPILE_DEFINITIONS "NAM_SAMPLE_FLOAT;NAM_ENABLE_A2_FAST;NOMINMAX"
+    COMPILE_OPTIONS "/W0")
+
 target_compile_definitions(Room99 PRIVATE
     JUCE_WEB_BROWSER=1
     JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1

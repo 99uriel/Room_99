@@ -1,0 +1,5 @@
+Código de terceros para Neural Amp Modeler (sin modificar, recortado: sin pruebas, documentación ni ejemplos de audio)
+
+- core/      NeuralAmpModelerCore v0.6.2 — github.com/sdatkinson/NeuralAmpModelerCore — MIT
+- dsptools/  AudioDSPTools @0827c6c — github.com/sdatkinson/AudioDSPTools — MIT (el remuestreador viene de iPlug2, licencia zlib)
+- eigen/     Eigen @bc3b398 — gitlab.com/libeigen/eigen — MPL-2.0
