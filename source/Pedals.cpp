@@ -36,7 +36,7 @@ const std::array<BuiltInType, 8>& builtInTypes()
     static const std::array<BuiltInType, 8> types
     {{
         { "amp",        "Ampli 99",  room99::fx::AmpPlugin::xmlTypeName },
-        { "gate",       "Puerta",    room99::fx::GatePlugin::xmlTypeName },
+        { "gate",       "Noise Gate", room99::fx::GatePlugin::xmlTypeName },
         { "eq",         "EQ",        te::EqualiserPlugin::xmlTypeName },
         { "compressor", "Compresor", te::CompressorPlugin::xmlTypeName },
         { "reverb",     "Reverb",    te::ReverbPlugin::xmlTypeName },

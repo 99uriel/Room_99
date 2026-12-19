@@ -63,8 +63,8 @@ function judge() {
   }
   let noise = '';
   if (peak < -50) noise = '';
-  else if (floor > -50) noise = `Se oye ruido de fondo (${n(floor)} dB) cuando no tocas. Apaga el ventilador o el aire, aleja los cables de la corriente; en la pedalera, el pedal «Puerta» lo quita entre frases.`;
-  else if (floor > -65) noise = `Un poquito de ruido de fondo (${n(floor)} dB): normal. El pedal «Puerta» lo limpia entre frases.`;
+  else if (floor > -50) noise = `Se oye ruido de fondo (${n(floor)} dB) cuando no tocas. Apaga el ventilador o el aire, aleja los cables de la corriente; en la pedalera, el pedal «Noise Gate» lo quita entre frases.`;
+  else if (floor > -65) noise = `Un poquito de ruido de fondo (${n(floor)} dB): normal. El pedal «Noise Gate» lo limpia entre frases.`;
   else noise = 'El cuarto está silencioso. ¡Bien!';
   return { kind, title, text, noise, peak, floor };
 }

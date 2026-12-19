@@ -51,11 +51,11 @@ namespace room99::fx
         ~GatePlugin() override;
 
         static const char* xmlTypeName;
-        static const char* getPluginName()                  { return "Puerta de ruido"; }
+        static const char* getPluginName()                  { return "Noise Gate"; }
 
-        juce::String getName() const override               { return "Puerta de ruido"; }
+        juce::String getName() const override               { return "Noise Gate"; }
         juce::String getPluginType() override               { return xmlTypeName; }
-        juce::String getShortName (int) override            { return "Puerta"; }
+        juce::String getShortName (int) override            { return "Gate"; }
         juce::String getSelectableDescription() override    { return getName(); }
         int getNumOutputChannelsGivenInputs (int) override  { return 2; }
         BusLayout getBusses() const override                { return BusLayout::singleStereoInOut(); }

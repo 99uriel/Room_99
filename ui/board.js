@@ -246,7 +246,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && big) { e
 
 // cadenas listas por instrumento
 const CHAINS = [
-  ['voz', 'Voz', 'puerta · EQ · compresor · reverb'],
+  ['voz', 'Voz', 'noise gate · EQ · compresor · reverb'],
   ['w2e', 'Guitarra limpia', 'estilo wave to earth', true],
   ['nbt', 'Guitarra con distorsión', 'estilo Nothing But Thieves', true],
   ['acustica', 'Guitarra acústica', 'o eléctrica con ampli'],
