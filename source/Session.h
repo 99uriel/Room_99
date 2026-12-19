@@ -85,11 +85,15 @@ public:
     juce::var setDrumHit (const juce::String& trackId, int bar, int step, int note, int velocity);
     juce::var copyDrumBar (const juce::String& trackId, int fromBar, int toBar);
     juce::var setDrumBrushes (const juce::String& trackId, bool brushes);
+    /** Listens to the originals for the drummer: tempo, first bar, energy per bar, and a copy
+        of the drum stem if there is one (see drums/SongAnalysis.h). Emits "drumProgress". */
+    void analyzeSong (std::function<void (juce::var)> done);
     /** The generator's plan (sections, style, locks...), kept as JSON text on the track. */
     juce::var setDrumPlan (const juce::String& trackId, const juce::String& plan);
     /** Sets the clip to totalBars bars, replaces the notes of the listed bars with notes
         ([beat, note, velocity] flattened, beats from the clip's start). One undo step. */
-    juce::var writeDrumBars (const juce::String& trackId, int totalBars, const juce::var& bars, const juce::var& notes);
+    juce::var writeDrumBars (const juce::String& trackId, int totalBars, const juce::var& bars, const juce::var& notes,
+                             double startSeconds = -1.0);
     /** Plays this take and mutes the takes it overlaps on its track. Returns state. */
     juce::var selectTake (const juce::String& clipId);
     /** Copies of sesion.tracktionedit in <project>/respaldos, newest first: [{ file, modified }]. */
@@ -129,7 +133,7 @@ private:
     juce::String currentInput;          // Tracktion's device name, e.g. "Input channel 1"
     te::EditItemID armedTrackId;        // the track the user armed, kept across device changes
     bool singMode = false;
-    bool exporting = false, importing = false, cleaning = false, choosingFiles = false, isShutDown = false;
+    bool exporting = false, importing = false, cleaning = false, analysing = false, choosingFiles = false, isShutDown = false;
 
     te::LevelMeasurer::Client inputMeterClient, outputMeterClient;
     juce::WeakReference<te::LevelMeasurer> meteredInput, meteredOutput;

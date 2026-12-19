@@ -16,11 +16,12 @@ let dlg = null, tid = null, bar = 0, data = null, drag = null;
 
 const metro = () => store.state?.metronome || { bpm: 120, beats: 4 };
 const barSec = () => (60 / metro().bpm) * metro().beats;
+const clipStart = () => trackById(tid)?.clips[0]?.start || 0;
 
 export function openDrums(trackId, atSec) {
   if (dlg) return;
   tid = trackId;
-  bar = Math.max(0, Math.floor((atSec || 0) / barSec()));
+  bar = Math.max(0, Math.floor(((atSec || 0) - clipStart()) / barSec()));
   dlg = document.createElement('div');
   dlg.className = 'clipdlg ddlg';
   dlg.addEventListener('pointerdown', (e) => { if (e.target === dlg) close(); });
@@ -136,7 +137,7 @@ async function onClick(e) {
     refreshTrack();
     render();
   } else if (a === 'listen') {
-    const s = bar * barSec(), e2 = s + barSec();
+    const s = clipStart() + bar * barSec(), e2 = s + barSec();
     const st = await call('transport', 'loop', true, s, e2);
     hooks.applyTransport(st);
     hooks.seek(s);

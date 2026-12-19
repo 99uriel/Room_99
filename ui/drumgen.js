@@ -185,6 +185,11 @@ function fillHits(o, len, fr) {
 /** Los golpes de un compás de una parte, ya con relleno. */
 export function barHits(plan, secIdx, b, steps, variantOverride) {
   const sec = plan.sections[secIdx];
+  if (sec.intensity < 0.05) return [];   // "sin batería" en esta parte
+  if (plan.style === 'original' && plan.orig) {
+    const abs = sectionStart(plan, secIdx) + b;
+    return (plan.orig[abs] || []).map(([s, n, v]) => [s, n, v]);
+  }
   const next = plan.sections[secIdx + 1];
   const v = variantOverride || sec.variant || plan.variant;
   const o = {
@@ -226,6 +231,11 @@ export function generate(plan, bpb, bpm) {
       if (isLocked(plan, bar)) continue;
       bars.push(bar);
       const hr = rng(plan.seed, 'h', bar);
+      if (plan.style === 'original' && plan.orig && sec.intensity >= 0.05) {
+        // la batería de la original, con su propio "swing" (lo que se adelanta o atrasa cada golpe)
+        for (const [s, n, v, off] of plan.orig[bar] || []) notes.push(Math.max(0, bar * bpb + (s + (off || 0) / 100) / 4), n, v);
+        continue;
+      }
       for (const [s, n, v] of barHits(plan, si, b, steps)) {
         const g = (hr() + hr() + hr() - 1.5) * 1.4;   // más o menos normal
         const dt = plan.humanize * g * 7 * beatPerMs; // hasta ~±10 ms
@@ -244,7 +254,7 @@ export async function applyPlan(trackId, plan) {
   const { beats, bpm } = metro();
   const { bars, notes } = generate(plan, beats, bpm);
   await call('setDrumPlan', trackId, JSON.stringify(plan));
-  const st = await call('writeDrumBars', trackId, totalBars(plan), bars, notes);
+  const st = await call('writeDrumBars', trackId, totalBars(plan), bars, notes, plan.start ?? -1);
   hooks.applyState(st);
   return st;
 }

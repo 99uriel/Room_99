@@ -510,3 +510,10 @@ input.brange{-webkit-appearance:none;appearance:none;height:6px;padding:0;border
 .brange::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:var(--cream);border:0;cursor:pointer}
 .btn.dangerish{background:none;border-color:#6b3a2c;color:#d08a7a}
 .btn.on{background:#3a2516}
+
+.bsong{display:flex;align-items:center;gap:12px;margin-bottom:12px;padding:10px 12px;border-radius:12px;background:#1a1310;border:1px solid #3a2c22;font-size:13px;color:var(--tx)}
+.bsong span{flex:1}
+.bsong .err{color:#d08a7a}
+.bpg{flex:1;height:6px;border-radius:3px;background:#3a2c22;overflow:hidden}
+.bpg i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--willow),var(--ochre));transition:width .2s}
+.bnote{margin:8px 0 0;font-size:12px;color:var(--mu)}

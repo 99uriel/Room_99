@@ -5,6 +5,7 @@
 #include "voice/Cleaner.h"
 #include "Fx.h"
 #include "drums/Drums.h"
+#include "drums/SongAnalysis.h"
 #include "BuildPaths.h"
 
 namespace
@@ -1469,6 +1470,64 @@ juce::var Session::copyDrumBar (const juce::String& trackId, int fromBar, int to
     return getDrumBar (trackId, toBar);
 }
 
+void Session::analyzeSong (std::function<void (juce::var)> done)
+{
+    if (analysing)
+    {
+        done (makeObject ({ { "error", text ("Ya estoy escuchando la canción.") } }));
+        return;
+    }
+
+    const double speed = originalSettings().second;
+    const juce::String drumWords[] = { "bater", "drum", "perc" };
+    std::vector<room99::drums::Source> sources;
+
+    for (auto t : te::getAudioTracks (*edit))
+    {
+        if (t->state.getProperty (kindProperty).toString() != kindOriginal || t->isMuted (false))
+            continue;
+
+        for (auto c : t->getClips())
+            if (auto w = dynamic_cast<te::WaveAudioClip*> (c); w != nullptr && ! w->isMuted())
+            {
+                auto pos = w->getPosition();
+                auto name = (t->getName() + " " + w->getName()).toLowerCase();
+                bool drums = false;
+                for (auto& word : drumWords) drums = drums || name.contains (word);
+                sources.push_back ({ w->getOriginalFile(), pos.getOffset().inSeconds() * speed, pos.getLength().inSeconds() * speed,
+                                     pos.getStart().inSeconds() * speed, juce::Decibels::decibelsToGain (w->getGainDB()), drums });
+            }
+    }
+
+    const int bpb = std::max (1, edit->tempoSequence.getTimeSig (0)->numerator.get());
+    auto& formats = engine.getAudioFileFormatManager().readFormatManager;
+    analysing = true;
+
+    ioPool.addJob ([=, &formats, done = std::move (done), weak = juce::WeakReference<Session> (this)]
+    {
+        auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
+        auto result = room99::drums::analyseSong (formats, sources, speed, bpb,
+            [job] { return job != nullptr && job->shouldExit(); },
+            [weak] (double p)
+            {
+                juce::MessageManager::callAsync ([weak, p]
+                {
+                    if (auto* s = weak.get())
+                        s->emit ("drumProgress", makeObject ({ { "progress", p } }));
+                });
+            });
+
+        juce::MessageManager::callAsync ([=]
+        {
+            if (auto* s = weak.get())
+            {
+                s->analysing = false;
+                done (result);
+            }
+        });
+    });
+}
+
 juce::var Session::setDrumPlan (const juce::String& trackId, const juce::String& plan)
 {
     if (auto t = findTrack (trackId); t != nullptr && drumPluginOf (*t) != nullptr)
@@ -1480,7 +1539,8 @@ juce::var Session::setDrumPlan (const juce::String& trackId, const juce::String&
     return makeObject ({ { "ok", true } });
 }
 
-juce::var Session::writeDrumBars (const juce::String& trackId, int totalBars, const juce::var& bars, const juce::var& notes)
+juce::var Session::writeDrumBars (const juce::String& trackId, int totalBars, const juce::var& bars, const juce::var& notes,
+                                  double startSeconds)
 {
     auto t = findTrack (trackId);
     auto mc = t != nullptr ? drumClipOf (*t) : nullptr;
@@ -1494,10 +1554,11 @@ juce::var Session::writeDrumBars (const juce::String& trackId, int totalBars, co
     auto& um = edit->getUndoManager();
     um.beginNewTransaction();
 
-    auto start = mc->getPosition().getStart();
+    auto start = startSeconds >= 0 ? te::TimePosition::fromSeconds (startSeconds) : mc->getPosition().getStart();
     auto end = ts.toTime (ts.toBeats (start) + te::BeatDuration::fromBeats (totalBars * bpb));
-    if (std::abs ((end - mc->getPosition().getEnd()).inSeconds()) > 0.001)
-        mc->setEnd (end, true);
+    if (std::abs ((start - mc->getPosition().getStart()).inSeconds()) > 0.0005
+        || std::abs ((end - mc->getPosition().getEnd()).inSeconds()) > 0.0005)
+        mc->setPosition ({ { start, end }, te::TimeDuration() });   // the notes move with the clip
 
     std::vector<bool> replace ((size_t) totalBars + 1, false);
     if (auto* arr = bars.getArray())
