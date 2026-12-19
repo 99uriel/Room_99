@@ -21,6 +21,10 @@ const COLORS = [
   { bg: '#3a2a21', fg: '#a9b5a5', dk: true },
   { bg: '#08080A', fg: '#BB7935', dk: true },
 ];
+// "−2.00 dB" → "−2 dB", "12% wet" → "12 %", "0.5" queda igual
+const pretty = (t) => String(t ?? '').replace(/\s*wet\b/i, '').replace(/(\d+)\.(\d+)/g, (m, a, b) => {
+  const r = (Math.round(parseFloat(a + '.' + b) * 10) / 10).toString(); return r;
+}).replace(/(\d)%/, '$1 %').replace(/-(?=\d)/g, '−').replace(/^\+?0 dB$/, '0 dB');
 const knobDeg = (v) => (-135 + 270 * clamp(+v || 0, 0, 1)).toFixed(1);
 
 // Con un State nuevo de la misma pista basta con refrescar sus valores (sin reconstruir ni pedir pedales).
@@ -84,13 +88,12 @@ function pedalHtml(p, i) {
   const k = (p.params || []).slice(0, 3);
   const knobs = k.length
     ? `<div class="pk${k.length > 2 ? ' k3' : ''}">${k.map((prm) =>
-      `<div class="kw" data-param="${esc(prm.id)}"><span class="kn" style="--a:${knobDeg(prm.value)}deg" title="${esc(prm.name)} · arrastra arriba o abajo"></span>` +
-      `<small>${esc(prm.name)}</small><b class="num">${esc(prm.text)}</b></div>`).join('')}</div>`
-    : `<div class="vst">${p.isExternal ? 'VST3<br>doble clic<br>para abrir' : ''}</div>`;
-  return `<div class="ped${c.dk ? ' dk' : ''}${p.enabled ? '' : ' off'}${p.isExternal ? ' ext' : ''}" data-pid="${esc(p.id)}" ` +
-    `style="background:${c.bg};color:${c.fg}"${p.isExternal ? ' title="Doble clic para abrir la ventana del plugin"' : ''}>` +
+      `<div class="kw" data-param="${esc(prm.id)}"><span class="kn" style="--a:${knobDeg(prm.value)}deg" title="${esc(prm.name)}: ${esc(pretty(prm.text))} · arrastra arriba o abajo"></span></div>`).join('')}</div>`
+    : `<div class="vst">${p.isExternal ? 'VST3' : ''}</div>`;
+  return `<div class="ped${c.dk ? ' dk' : ''}${p.enabled ? '' : ' off'}" data-pid="${esc(p.id)}" data-ci="${i}" ` +
+    `style="background:${c.bg};color:${c.fg}" title="Toca el pedal para verlo en grande">` +
     `<div class="pn" draggable="true" title="Arrastra para cambiar el orden"><em>${i + 1}</em><span class="pname">${esc(p.name)}</span><span class="pled${p.enabled ? '' : ' off'}"></span></div>` +
-    `${knobs}<button class="fs" title="${p.enabled ? 'Apagar' : 'Encender'} pedal"></button><button class="px" title="Quitar pedal">×</button></div>`;
+    `${knobs}<span class="popen">ver en grande</span><button class="fs" title="${p.enabled ? 'Apagar' : 'Encender'} pedal"></button><button class="px" title="Quitar pedal">×</button></div>`;
 }
 
 function drawPedals() {
@@ -103,7 +106,8 @@ function drawPedals() {
   ps.scrollLeft = scroll;
   for (const kn of ps.querySelectorAll('.kn')) kn.addEventListener('wheel', onKnobWheel, { passive: false });
   const hint = $('#chainHint');
-  if (hint) hint.textContent = pedals.some((p) => p.isExternal) ? 'Doble clic en un pedal VST3 para abrir su ventana' : '';
+  if (hint) hint.textContent = pedals.length ? 'Toca un pedal para verlo en grande' : '';
+  if (big) renderBig();
 }
 
 export function updateChainName() {
@@ -123,7 +127,7 @@ export function setOutMeter(l, r) {
 }
 
 const pedalOf = (el) => {
-  const ped = el.closest('.ped');
+  const ped = el.closest('[data-pid]');
   return ped ? pedals.find((p) => p.id === ped.dataset.pid) : null;
 };
 
@@ -147,10 +151,12 @@ function setKnob(k, v) {
     prm.text = np.text;
     if (!hasNext(key)) prm.value = np.value;
     const b = kw.querySelector('b');
-    if (b && b.textContent !== np.text) b.textContent = np.text;
+    if (b && b.textContent !== pretty(np.text)) b.textContent = pretty(np.text);
+    const small = document.querySelector(`.ped[data-pid="${CSS.escape(pid)}"] .kw[data-param="${CSS.escape(prm.id)}"] .kn`);
+    if (small) { small.style.setProperty('--a', knobDeg(prm.value) + 'deg'); small.title = `${prm.name}: ${pretty(np.text)} · arrastra arriba o abajo`; }
   }));
 }
-board.addEventListener('pointerdown', (ev) => {
+function knobDown(ev) {
   const kn = ev.target.closest('.kn');
   const k = kn && knobOf(kn);
   if (!k) return;
@@ -160,7 +166,8 @@ board.addEventListener('pointerdown', (ev) => {
     u = clamp(u - sy / (e.shiftKey ? 600 : 150), 0, 1);
     setKnob(k, u);
   }, null, kn);
-});
+}
+board.addEventListener('pointerdown', knobDown);
 function onKnobWheel(ev) {
   const k = knobOf(ev.currentTarget);
   if (!k) return;
@@ -189,14 +196,53 @@ board.addEventListener('click', (ev) => {
   if (px) {
     const p = pedalOf(px);
     if (p) call('removePedal', tid, p.id).then((list) => setPedals(tid, list));
+    return;
   }
+  const ped = ev.target.closest('.ped');
+  if (ped && !ev.target.closest('.kn')) openBig(ped.dataset.pid, +ped.dataset.ci);
 });
 
-board.addEventListener('dblclick', (ev) => {
-  if (ev.target.closest('.kn, .fs, .px')) return;
-  const p = pedalOf(ev.target);
-  if (p && p.isExternal) call('openPedalEditor', store.selTrack, p.id);
-});
+// ── pedal en grande ──
+let big = null;   // { el, pid, ci }
+function openBig(pid, ci) {
+  closeBig();
+  const el = document.createElement('div');
+  el.className = 'clipdlg pdlg';
+  el.addEventListener('pointerdown', (e) => { if (e.target === el) closeBig(); else knobDown(e); });
+  el.addEventListener('click', onBigClick);
+  document.body.appendChild(el);
+  big = { el, pid, ci };
+  renderBig();
+}
+function closeBig() { big?.el.remove(); big = null; }
+function renderBig() {
+  const p = pedals.find((x) => x.id === big.pid);
+  if (!p) { closeBig(); return; }
+  const c = COLORS[big.ci % COLORS.length];
+  const ks = p.params || [];
+  big.el.innerHTML = `<div class="pbig${c.dk ? ' dk' : ''}${p.enabled ? '' : ' off'}" data-pid="${esc(p.id)}" style="background:${c.bg};color:${c.fg}">
+    <div class="pbh"><em>${big.ci + 1}</em><b>${esc(p.name)}</b><button type="button" class="pbx" title="Cerrar (Esc)">×</button></div>
+    ${ks.length ? `<div class="pbk">${ks.map((prm) => `<div class="kw" data-param="${esc(prm.id)}"><span class="kn" style="--a:${knobDeg(prm.value)}deg" title="Arrastra arriba o abajo · Mayús = fino"></span><small>${esc(prm.name)}</small><b class="num">${esc(pretty(prm.text))}</b></div>`).join('')}</div>`
+      : '<p class="pbnone">Este plugin se ajusta en su propia ventana.</p>'}
+    <p class="pbtip">Arrastra las perillas arriba o abajo · con Mayús vas más fino · rueda del mouse también</p>
+    <div class="pbf">
+      <button type="button" class="fs" data-b="toggle"></button><span>${p.enabled ? 'Encendido' : 'Apagado'}</span>
+      ${p.isExternal ? '<button type="button" class="btn" data-b="editor">Abrir ventana del plugin</button>' : ''}
+      <button type="button" class="btn" data-b="remove">Quitar pedal</button>
+    </div></div>`;
+  for (const kn of big.el.querySelectorAll('.kn')) kn.addEventListener('wheel', onKnobWheel, { passive: false });
+}
+function onBigClick(ev) {
+  const tid = store.selTrack, p = big && pedals.find((x) => x.id === big.pid);
+  if (!p) return;
+  const b = ev.target.closest('[data-b], .pbx');
+  if (!b) return;
+  if (b.classList.contains('pbx')) closeBig();
+  else if (b.dataset.b === 'toggle') call('setPedalEnabled', tid, p.id, !p.enabled).then((list) => setPedals(tid, list));
+  else if (b.dataset.b === 'editor') call('openPedalEditor', tid, p.id);
+  else if (b.dataset.b === 'remove') { closeBig(); call('removePedal', tid, p.id).then((list) => setPedals(tid, list)); }
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && big) { e.stopPropagation(); closeBig(); } }, true);
 
 // cadenas listas por instrumento
 const CHAINS = [

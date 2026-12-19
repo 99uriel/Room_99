@@ -395,3 +395,37 @@ svg{display:block}
 .lres p{font-size:14px;line-height:1.45;color:var(--tx)}
 .lres small{display:block;margin-top:8px;font-size:12px;color:#a8957a}
 .lnoise{font-size:13px;color:#a8957a;line-height:1.4;margin-bottom:16px}
+
+/* ── pedal compacto: solo perillas; en grande al tocarlo ── */
+.ped{cursor:pointer}
+.pk{margin-top:16px;gap:10px}
+.pk.k3{gap:7px}
+.pk.k3 .kw{width:auto}
+.pk.k3 .kn{width:34px;height:34px}
+.pk.k3 .kn:after{top:4px;height:9px;transform-origin:1.5px 13px}
+.popen{margin-top:10px;font:400 10.5px var(--book);opacity:.55;letter-spacing:.2px}
+.ped:hover .popen{opacity:.85}
+.pdlg{z-index:96}
+.pbig{width:min(640px,92vw);padding:22px 26px 22px;border-radius:26px;box-shadow:0 24px 70px rgba(0,0,0,.65)}
+.pbh{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+.pbh em{flex:none;font:700 12px var(--rock);font-style:normal;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.1)}
+.pbig.dk .pbh em{background:rgba(255,255,255,.14)}
+.pbh b{flex:1;font:400 28px var(--cooper)}
+.pbx{width:34px;height:34px;border-radius:50%;border:0;background:rgba(0,0,0,.12);color:inherit;font:400 22px/1 var(--book);cursor:pointer}
+.pbx:hover{background:rgba(0,0,0,.25)}
+.pbk{display:flex;justify-content:center;flex-wrap:wrap;gap:34px;padding:6px 0 4px}
+.pbk .kw{gap:8px;min-width:96px}
+.pbk .kn{width:84px;height:84px;box-shadow:0 4px 12px rgba(0,0,0,.25)}
+.pbk .kn:after{top:8px;width:5px;height:22px;margin-left:-2.5px;border-radius:3px;transform-origin:2.5px 34px}
+.pbk small{font:400 15px var(--med);opacity:.85}
+.pbk b{font:700 18px var(--rock);max-width:none}
+.pbig.off .pbk{opacity:.55}
+.pbnone{text-align:center;font-size:15px;opacity:.8;padding:20px 0}
+.pbtip{margin:18px 0 0;text-align:center;font-size:12px;opacity:.6}
+.pbf{display:flex;align-items:center;gap:12px;margin-top:18px;padding-top:16px;border-top:1px solid rgba(0,0,0,.12)}
+.pbig.dk .pbf{border-color:rgba(255,255,255,.12)}
+.pbf .fs{margin:0;width:44px;height:44px;cursor:pointer}
+.pbf span{font:400 15px var(--med);margin-right:auto}
+.pbf .btn{background:rgba(0,0,0,.14);border-color:rgba(0,0,0,.18);color:inherit}
+.pbig.dk .pbf .btn{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.16)}
+.pbig.dk{border:1px solid rgba(236,216,184,.18)}
