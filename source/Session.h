@@ -77,6 +77,14 @@ public:
     /** Removes a take made by cleanVoice and plays the original again. Returns state. */
     juce::var discardCleaned (const juce::String& cleanClipId, const juce::String& originalClipId);
     bool isCleaning() const noexcept                        { return cleaning; }
+    /** Virtual drums (docs/CONTRATO.md): a track that plays the DRS Kit from a MIDI clip. */
+    juce::var addDrumTrack();
+    /** { bar, bars, steps, brushes, cells: [[note, step, velocity]] } for one bar (0-based). */
+    juce::var getDrumBar (const juce::String& trackId, int bar);
+    /** velocity 0 removes the hit. Returns the bar like getDrumBar. */
+    juce::var setDrumHit (const juce::String& trackId, int bar, int step, int note, int velocity);
+    juce::var copyDrumBar (const juce::String& trackId, int fromBar, int toBar);
+    juce::var setDrumBrushes (const juce::String& trackId, bool brushes);
     /** Plays this take and mutes the takes it overlaps on its track. Returns state. */
     juce::var selectTake (const juce::String& clipId);
     /** Copies of sesion.tracktionedit in <project>/respaldos, newest first: [{ file, modified }]. */

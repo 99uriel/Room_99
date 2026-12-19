@@ -4,12 +4,37 @@
 #include "master/Master.h"
 #include "voice/Cleaner.h"
 #include "Fx.h"
+#include "drums/Drums.h"
 #include "BuildPaths.h"
 
 namespace
 {
     const juce::Identifier kindProperty ("room99Kind");
-    const juce::String kindOriginal ("original"), kindMine ("mine");
+    const juce::String kindOriginal ("original"), kindMine ("mine"), kindDrums ("drums");
+
+    te::MidiClip* drumClipOf (te::AudioTrack& t)
+    {
+        for (auto c : t.getClips())
+            if (auto m = dynamic_cast<te::MidiClip*> (c))
+                return m;
+        return nullptr;
+    }
+
+    room99::drums::DrumPlugin* drumPluginOf (te::AudioTrack& t)
+    {
+        for (auto p : t.pluginList)
+            if (auto d = dynamic_cast<room99::drums::DrumPlugin*> (p))
+                return d;
+        return nullptr;
+    }
+
+    bool hasDrums (te::Edit& e)
+    {
+        for (auto t : te::getAudioTracks (e))
+            if (drumPluginOf (*t) != nullptr)
+                return true;
+        return false;
+    }
     constexpr int maxBackups = 20;
 
     /** Two takes are alternatives when they share more than a moment of the song. */
@@ -192,6 +217,7 @@ Session::Session (Emitter e)
 {
     room99::master::registerPlugin (engine);
     room99::fx::registerPlugins (engine);
+    room99::drums::registerPlugin (engine);
 
     auto& dm = engine.getDeviceManager();
 
@@ -786,8 +812,26 @@ juce::var Session::trackToVar (te::AudioTrack& t) const
     }
 
     auto vp = t.getVolumePlugin();
+    juce::var drums;
+
+    if (auto dp = drumPluginOf (t))
+    {
+        juce::Array<juce::var> hits;   // flat: seconds from the clip's start, note, velocity
+        if (auto mc = drumClipOf (t))
+        {
+            auto start = mc->getPosition().getStart();
+            for (auto n : mc->getSequence().getNotes())
+            {
+                hits.add ((mc->getTimeOfContentBeat (n->getStartBeat()) - start).inSeconds());
+                hits.add (n->getNoteNumber());
+                hits.add (n->getVelocity());
+            }
+        }
+        drums = makeObject ({ { "brushes", dp->brushes.get() }, { "hits", hits } });
+    }
 
     return makeObject ({ { "id",     t.itemID.toString() },
+                         { "drums",  drums },
                          { "name",   t.getName() },
                          { "kind",   t.state.getProperty (kindProperty, kindMine).toString() },
                          { "volume", vp != nullptr ? (double) vp->getVolumeDb() : 0.0 },
@@ -964,6 +1008,10 @@ juce::var Session::setTrack (const juce::String& trackId, const juce::String& pr
     else if (prop == "solo")
     {
         t->setSolo ((bool) value);
+    }
+    else if (prop == "arm" && drumPluginOf (*t) != nullptr)
+    {
+        toast (text ("La batería virtual no se graba: sus golpes se editan en la cuadrícula."));
     }
     else if (prop == "arm")
     {
@@ -1277,6 +1325,159 @@ juce::var Session::discardCleaned (const juce::String& cleanClipId, const juce::
             c->removeFromParent();
 
     return selectTake (originalClipId);
+}
+
+//==============================================================================
+juce::var Session::addDrumTrack()
+{
+    if (! canChangeStructure())
+        return getState();
+
+    auto all = te::getAudioTracks (*edit);
+    auto t = edit->insertNewAudioTrack (te::TrackInsertPoint (nullptr, all.getLast()), nullptr);
+
+    if (t == nullptr)
+        return getState();
+
+    t->setName (text ("Batería"));
+    t->state.setProperty (kindProperty, kindDrums, nullptr);
+
+    if (auto p = edit->getPluginCache().createNewPlugin (room99::drums::DrumPlugin::xmlTypeName, {}))
+        t->pluginList.insertPlugin (p, 0, nullptr);
+
+    // A clip as long as the song (whole bars, at least 16), with a simple beat to start from.
+    auto& ts = edit->tempoSequence;
+    auto bpb = std::max (1, ts.getTimeSig (0)->numerator.get());
+    auto songBeats = ts.toBeats (te::TimePosition() + edit->getLength()).inBeats();
+    auto bars = std::max (16, (int) std::ceil (songBeats / bpb));
+    auto end = ts.toTime (te::BeatPosition::fromBeats (bars * bpb));
+
+    if (auto mc = t->insertMIDIClip (text ("Batería"), { te::TimePosition(), end }, nullptr))
+    {
+        auto& seq = mc->getSequence();
+        juce::Random r (bars);
+        auto add = [&] (int note, double beat, int vel)
+        { seq.addNote (note, te::BeatPosition::fromBeats (beat), te::BeatDuration::fromBeats (0.25),
+                       juce::jlimit (1, 127, vel + r.nextInt (11) - 5), 0, nullptr); };
+
+        for (int b = 0; b < bars; ++b)
+        {
+            const double s = b * bpb;
+            if (b == 0) add (49, s, 110);
+            for (int i = 0; i < bpb * 2; ++i) add (42, s + i * 0.5, i % 2 == 0 ? 92 : 62);
+            add (36, s, 105);
+            if (bpb >= 4) { add (36, s + 2, 100); add (38, s + 1, 104); add (38, s + 3, 108); }
+            if (b % 2 == 1 && bpb >= 4) add (36, s + 2.5, 80);
+        }
+    }
+
+    markChanged();
+    return getState();
+}
+
+namespace
+{
+    struct DrumBar { te::MidiClip* clip = nullptr; int bpb = 4, bars = 0; double startBeat = 0; };
+
+    DrumBar drumBarOf (te::Edit& e, te::AudioTrack* t, int bar)
+    {
+        DrumBar d;
+        if (t == nullptr || (d.clip = drumClipOf (*t)) == nullptr)
+            return d;
+        d.bpb = std::max (1, e.tempoSequence.getTimeSig (0)->numerator.get());
+        auto pos = d.clip->getPosition();
+        d.bars = (int) std::round (d.clip->getContentBeatAtTime (pos.getEnd()).inBeats() / d.bpb);
+        d.startBeat = d.clip->getContentBeatAtTime (pos.getStart()).inBeats() + bar * d.bpb;
+        return d;
+    }
+}
+
+juce::var Session::getDrumBar (const juce::String& trackId, int bar)
+{
+    auto t = findTrack (trackId);
+    auto d = drumBarOf (*edit, t, bar);
+
+    if (d.clip == nullptr)
+        return makeObject ({ { "error", text ("Esta pista no es de batería.") } });
+
+    juce::Array<juce::var> cells;
+    for (auto n : d.clip->getSequence().getNotes())
+    {
+        auto rel = n->getStartBeat().inBeats() - d.startBeat;
+        if (rel > -0.125 && rel < d.bpb - 0.125)
+            cells.add (juce::Array<juce::var> { n->getNoteNumber(), juce::roundToInt (rel * 4.0), n->getVelocity() });
+    }
+
+    auto dp = drumPluginOf (*t);
+    return makeObject ({ { "bar", bar }, { "bars", d.bars }, { "steps", d.bpb * 4 },
+                         { "brushes", dp != nullptr && dp->brushes.get() }, { "cells", cells } });
+}
+
+juce::var Session::setDrumHit (const juce::String& trackId, int bar, int step, int note, int velocity)
+{
+    auto t = findTrack (trackId);
+    auto d = drumBarOf (*edit, t, bar);
+
+    if (d.clip != nullptr && bar >= 0 && bar < d.bars && step >= 0 && step < d.bpb * 4)
+    {
+        auto& seq = d.clip->getSequence();
+        auto& um = edit->getUndoManager();
+        auto beat = d.startBeat + step * 0.25;
+
+        for (auto n : juce::Array<te::MidiNote*> (seq.getNotes()))
+            if (n->getNoteNumber() == note && std::abs (n->getStartBeat().inBeats() - beat) < 0.125)
+                seq.removeNote (*n, &um);
+
+        if (velocity > 0)
+            seq.addNote (note, te::BeatPosition::fromBeats (beat), te::BeatDuration::fromBeats (0.25),
+                         juce::jlimit (1, 127, velocity), 0, &um);
+
+        markChanged();
+    }
+
+    return getDrumBar (trackId, bar);
+}
+
+juce::var Session::copyDrumBar (const juce::String& trackId, int fromBar, int toBar)
+{
+    auto t = findTrack (trackId);
+    auto from = drumBarOf (*edit, t, fromBar), to = drumBarOf (*edit, t, toBar);
+
+    if (from.clip != nullptr && toBar >= 0 && toBar < to.bars && fromBar != toBar)
+    {
+        auto& seq = from.clip->getSequence();
+        auto& um = edit->getUndoManager();
+        auto inBar = [&] (te::MidiNote* n, double s) { auto r = n->getStartBeat().inBeats() - s; return r > -0.125 && r < from.bpb - 0.125; };
+        juce::Array<te::MidiNote*> src;
+
+        for (auto n : juce::Array<te::MidiNote*> (seq.getNotes()))
+        {
+            if (inBar (n, to.startBeat))
+                seq.removeNote (*n, &um);
+            else if (inBar (n, from.startBeat))
+                src.add (n);
+        }
+
+        for (auto n : src)
+            seq.addNote (n->getNoteNumber(), n->getStartBeat() + te::BeatDuration::fromBeats (to.startBeat - from.startBeat),
+                         n->getLengthBeats(), n->getVelocity(), 0, &um);
+
+        markChanged();
+    }
+
+    return getDrumBar (trackId, toBar);
+}
+
+juce::var Session::setDrumBrushes (const juce::String& trackId, bool brushes)
+{
+    if (auto t = findTrack (trackId))
+        if (auto dp = drumPluginOf (*t))
+        {
+            dp->brushes = brushes;
+            markChanged();
+        }
+
+    return getState();
 }
 
 juce::var Session::selectTake (const juce::String& clipId)
@@ -1611,6 +1812,12 @@ void Session::calibrateMaster (bool choosePreset, std::function<void (juce::var)
         return;
     }
 
+    if (hasDrums (*edit) && room99::drums::kitProgress() < 1.0f)
+    {
+        done (makeObject ({ { "error", text ("Espera a que termine de cargar la batería.") } }));
+        return;
+    }
+
     // The renders use the Edit on another thread, like an export.
     exporting = true;
     auto weak = juce::WeakReference<Session> (this);
@@ -1631,6 +1838,12 @@ void Session::calibrateMaster (bool choosePreset, std::function<void (juce::var)
 void Session::runExport (std::function<void (juce::var)> done, const Starter& start)
 {
     auto& tc = edit->getTransport();
+
+    if (hasDrums (*edit) && room99::drums::kitProgress() < 1.0f)
+    {
+        done (makeObject ({ { "error", text ("Espera a que termine de cargar la batería.") } }));
+        return;
+    }
 
     if (tc.isRecording())
     {
@@ -1785,6 +1998,7 @@ void Session::timerCallback()
     tickObject->setProperty (ids::outL,      outL);
     tickObject->setProperty (ids::outR,      outR);
     tickObject->setProperty ("master",       room99::master::meter (*edit));
+    tickObject->setProperty ("kit",          hasDrums (*edit) ? juce::var (room99::drums::kitProgress()) : juce::var());
 
     emit (ids::tick, tickPayload);
 

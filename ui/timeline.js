@@ -5,6 +5,7 @@ import { store, hooks, trackById, clipById } from './store.js';
 import { $, esc, clamp, fmtTime, fmtDb, dbToPos, panHtml, setPan, startDrag, openMenu, menuIsFor, closeMenu, toast } from './kit.js';
 import { setTrackProp, bindWheel } from './controls.js';
 import { openCleaner } from './cleaner.js';
+import { openDrums } from './drums.js';
 
 const rows = $('#rows'), rin = $('#rin'), ruler = $('#ruler'), ticksEl = $('#ticks');
 const pill = $('#loopPill'), lstrip = $('#lstrip'), rph = $('#rph'), btnPlus = $('#btnPlus');
@@ -43,6 +44,11 @@ export function renderRuler() {
 
 // ── pistas ──
 function subText(t) {
+  if (t.drums) {
+    const k = store.tick.kit;
+    const how = t.drums.brushes ? 'escobillas' : 'baquetas';
+    return k < 0 ? 'Falta el kit de batería' : k < 1 ? `Preparando la batería… ${Math.round((k || 0) * 100)} %` : `Batería virtual · ${how}`;
+  }
   const n = t.clips.length;
   const tomas = n === 0 ? 'Sin tomas' : n === 1 ? '1 toma' : n + ' tomas';
   return t.armed ? `${tomas} · ${store.state.currentInput || 'sin entrada'}` : tomas;
@@ -54,25 +60,26 @@ const takesOf = (t, c) => t.clips.filter((o) => overlaps(o, c)).sort((a, b) => a
 const shown = (t, c) => !c.muted || !t.clips.some((o) => o !== c && !o.muted && overlaps(o, c));
 
 function clipHtml(c, t, L) {
-  const o = t.kind !== 'mine';
-  const n = o ? 1 : takesOf(t, c).length;
+  const o = t.kind !== 'mine' && !t.drums;
+  const n = o || t.drums ? 1 : takesOf(t, c).length;
   const left = (clamp(c.start, 0, L) / L) * 100;
   const w = (clamp(c.length, 0, L) / L) * 100;
   const s = c.id === store.selClip;
-  return `<div class="clip${o ? ' o nolab' : ''}${s ? ' s' : ''}" data-cid="${esc(c.id)}" title="${esc(c.name)}" ` +
+  return `<div class="clip${o ? ' o nolab' : ''}${t.drums ? ' dr' : ''}${s ? ' s' : ''}" data-cid="${esc(c.id)}" title="${t.drums ? 'Doble clic para editar los golpes' : esc(c.name)}" ` +
     `style="left:${left.toFixed(4)}%;width:calc(${w.toFixed(4)}% - 3px)">${o ? '' : `<span class="cn">${esc(c.name)}</span>`}` +
     `${n > 1 ? `<span class="tk" data-act="takes" title="Elegir qué toma suena aquí">${n} tomas ▾</span>` : ''}</div>`;
 }
 
 function trackHtml(t, L) {
-  const mine = t.kind === 'mine';
+  const dr = !!t.drums;
+  const mine = t.kind === 'mine' || dr;
   const sel = t.id === store.selTrack;
   const clips = t.clips.filter((c) => shown(t, c)).map((c) => clipHtml(c, t, L)).join('');
   const todo = mine && !t.clips.length ? `<div class="todo">${t.armed ? 'Lista para grabar · presiona R' : 'Sin grabar todavía'}</div>` : '';
-  return `<div class="trk ${mine ? 'mine' : 'o'}${sel ? ' sel' : ''}" data-tid="${esc(t.id)}" style="height:${mine ? H_MINE : H_ORIG}px">
+  return `<div class="trk ${dr ? 'mine dr' : mine ? 'mine' : 'o'}${sel ? ' sel' : ''}" data-tid="${esc(t.id)}" style="height:${mine ? H_MINE : H_ORIG}px">
   <div class="th">
     <div class="info">
-      <div class="nm">${mine ? `<button class="arm${t.armed ? ' on' : ''}" data-act="arm" title="${t.armed ? 'Pista armada: R graba aquí' : 'Armar para grabar'}"></button>` : ''}<b class="tname" title="Doble clic para renombrar">${esc(t.name)}</b></div>
+      <div class="nm">${dr ? '<button class="arm drk" data-act="drums" title="Editar los golpes"></button>' : mine ? `<button class="arm${t.armed ? ' on' : ''}" data-act="arm" title="${t.armed ? 'Pista armada: R graba aquí' : 'Armar para grabar'}"></button>` : ''}<b class="tname" title="Doble clic para renombrar">${esc(t.name)}</b></div>
       ${mine ? `<span class="sub">${esc(subText(t))}</span>` : '<span class="otag">ORIGINAL</span>'}
       <div class="vrow"><div class="vol" title="Volumen · doble clic = 0 dB"><div style="width:${(dbToPos(t.volume) * 100).toFixed(2)}%"></div></div><span class="num vt">${fmtDb(t.volume)}</span></div>
     </div>
@@ -166,6 +173,11 @@ function drawOne({ id, wv, w, h }) {
   const found = clipById(id);
   if (!found || w < 2 || h < 2) return;
   const { clip, track } = found;
+  if (track.drums) {
+    const sig = `${w}x${h}@${window.devicePixelRatio || 1}|${track.drums.hits.length}|${clip.length}|${clip.id === store.selClip}|${track.drums.hits.slice(0, 60).join()}`;
+    if (sig !== wv.sig) { wv.sig = sig; paintDrums(wv.cv, w, h, track.drums.hits, clip.length, clip.id === store.selClip); }
+    return;
+  }
   const key = peakKey(clip);
   const need = Math.max(4, Math.round(w / 3));
   let e = peakCache.get(key);
@@ -186,6 +198,25 @@ function drawOne({ id, wv, w, h }) {
   wv.sig = sig;
   wv.data = e.data;
   paint(wv.cv, w, h, dpr, e.data, color);
+}
+
+// golpes de la batería: platillos arriba, tarola en medio, bombo abajo
+const ROW = { 49: 0, 57: 0, 51: 0.12, 53: 0.12, 42: 0.25, 46: 0.25, 44: 0.25, 48: 0.5, 45: 0.58, 43: 0.66, 38: 0.42, 37: 0.42, 36: 0.86 };
+function paintDrums(cv, w, h, hits, len, sel) {
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(1, Math.round(w * dpr));
+  cv.height = Math.max(1, Math.round(h * dpr));
+  const x = cv.getContext('2d', { willReadFrequently: true });
+  x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const col = sel ? COL_SEL : COL_MINE;
+  const pad = 6, ih = h - pad * 2 - 6;
+  for (let i = 0; i + 2 < hits.length; i += 3) {
+    const t = hits[i], n = hits[i + 1], v = hits[i + 2];
+    const r = ROW[n] ?? 0.5;
+    x.globalAlpha = 0.3 + 0.7 * (v / 127);
+    x.fillStyle = n === 36 || n === 38 ? col : n === 49 || n === 57 ? '#ecd8b8' : '#a8957a';
+    x.fillRect(Math.round((t / len) * w), pad + r * ih, n === 36 ? 3 : 2, 6);
+  }
 }
 
 function paint(cv, w, h, dpr, data, color) {
@@ -329,6 +360,7 @@ rin.addEventListener('click', (ev) => {
     if (act === 'mute') setTrackProp(id, 'mute', !t.mute);
     else if (act === 'solo') setTrackProp(id, 'solo', !t.solo);
     else if (act === 'arm') setTrackProp(id, 'arm', !t.armed);
+    else if (act === 'drums') openDrums(id, store.tick.position);
     return;
   }
   const clipEl = ev.target.closest('.clip[data-cid]');
@@ -352,6 +384,8 @@ rin.addEventListener('pointerdown', (ev) => {
 });
 
 rin.addEventListener('dblclick', (ev) => {
+  const dc = ev.target.closest('.clip.dr');
+  if (dc) { openDrums(dc.closest('.trk').dataset.tid, secAt(ev.clientX)); return; }
   const b = ev.target.closest('.tname');
   if (b) startRename(b.closest('.trk').dataset.tid);
 });
@@ -360,6 +394,12 @@ rin.addEventListener('contextmenu', (ev) => {
   const clipEl = ev.target.closest('.clip[data-cid]');
   if (clipEl) {
     const tr = trackById(clipEl.closest('.trk')?.dataset.tid);
+    if (tr && tr.drums) {
+      ev.preventDefault();
+      const at = secAt(ev.clientX);
+      openMenu(clipEl, [{ label: 'Editar golpes…', onClick: () => openDrums(tr.id, at) }], { at: { x: ev.clientX, y: ev.clientY } });
+      return;
+    }
     if (!tr || tr.kind !== 'mine') return;
     ev.preventDefault();
     const cid = clipEl.dataset.cid;
@@ -452,22 +492,44 @@ function addTrack() {
     }
   });
 }
+function addDrums() {
+  const before = new Set(store.state.tracks.map((t) => t.id));
+  call('addDrumTrack').then((st) => {
+    const nt = st && st.tracks && st.tracks.find((t) => !before.has(t.id));
+    if (nt) store.selTrack = nt.id;
+    hooks.applyState(st);
+    if (nt) rin.querySelector(`.trk[data-tid="${CSS.escape(nt.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+  });
+}
 btnPlus.addEventListener('click', () => {
   if (menuIsFor(btnPlus)) { closeMenu(); return; }
   openMenu(btnPlus, [
     { label: 'Nueva pista para grabar', onClick: addTrack },
+    { label: 'Batería virtual', sub: 'un baterista que tú diriges', onClick: addDrums },
     { label: 'Importar pistas originales', sub: 'stems', onClick: importOriginals },
   ]);
 });
 
 // sub-textos cuando cambia el armado o la entrada
+// avance de la carga del kit de batería (llega con cada tick)
+let lastKit;
+export function updateKit() {
+  const k = store.tick.kit;
+  if (k === lastKit) return;
+  lastKit = k;
+  for (const el of rin.querySelectorAll('.trk.dr')) {
+    const t = trackById(el.dataset.tid), sub = el.querySelector('.sub');
+    if (t && sub) sub.textContent = subText(t);
+  }
+}
+
 export function refreshSubs() {
   for (const el of rin.querySelectorAll('.trk.mine')) {
     const t = trackById(el.dataset.tid);
     if (!t) continue;
     const sub = el.querySelector('.sub');
     if (sub) sub.textContent = subText(t);
-    const arm = el.querySelector('.arm');
+    const arm = el.querySelector('.arm:not(.drk)');
     if (arm) { arm.classList.toggle('on', !!t.armed); arm.title = t.armed ? 'Pista armada: R graba aquí' : 'Armar para grabar'; }
     const todo = el.querySelector('.todo');
     if (todo) todo.textContent = t.armed ? 'Lista para grabar · presiona R' : 'Sin grabar todavía';

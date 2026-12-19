@@ -330,6 +330,7 @@ function frame(now) {
 on('tick', (t) => {
   if (!t) return;
   Object.assign(store.tick, t);
+  TL.updateKit();
   syncClock();
   kick();
 });

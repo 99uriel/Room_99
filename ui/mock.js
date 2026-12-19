@@ -259,6 +259,11 @@ export function createMock(emit) {
       }
       return t;
     },
+    addDrumTrack() { return clone(st); },
+    getDrumBar(id, bar) { return { bar, bars: 16, steps: 16, brushes: false, cells: [[36, 0, 100], [42, 0, 90], [38, 4, 100], [42, 4, 80]] }; },
+    setDrumHit(id, bar) { return this.getDrumBar(id, bar); },
+    copyDrumBar(id, a, b) { return this.getDrumBar(id, b); },
+    setDrumBrushes() { return clone(st); },
     addTrack(name) {
       let n = String(name || 'Pista nueva').trim() || 'Pista nueva', k = 2;
       const base = n;

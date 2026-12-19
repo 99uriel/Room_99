@@ -29,7 +29,7 @@ target_compile_features(Room99 PRIVATE cxx_std_20)
 configure_file(source/BuildPaths.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/BuildPaths.h" @ONLY)
 target_include_directories(Room99 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
-file(GLOB ROOM99_SOURCES CONFIGURE_DEPENDS source/*.cpp source/*.h source/assistant/*.cpp source/assistant/*.h source/master/*.cpp source/master/*.h source/voice/*.cpp source/voice/*.h
+file(GLOB ROOM99_SOURCES CONFIGURE_DEPENDS source/*.cpp source/*.h source/assistant/*.cpp source/assistant/*.h source/master/*.cpp source/master/*.h source/voice/*.cpp source/voice/*.h source/drums/*.cpp source/drums/*.h
      source/tuner/*.cpp source/tuner/*.h source/keydetect/*.cpp source/keydetect/*.h)
 target_sources(Room99 PRIVATE ${ROOM99_SOURCES})
 

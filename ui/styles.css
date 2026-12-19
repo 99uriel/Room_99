@@ -429,3 +429,29 @@ svg{display:block}
 .pbf .btn{background:rgba(0,0,0,.14);border-color:rgba(0,0,0,.18);color:inherit}
 .pbig.dk .pbf .btn{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.16)}
 .pbig.dk{border:1px solid rgba(236,216,184,.18)}
+
+/* ── batería virtual ── */
+.arm.drk{border:0;width:16px;height:16px;border-radius:4px;cursor:pointer;background:center/16px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23BB7935' stroke-width='2.2' stroke-linecap='round'%3E%3Cellipse cx='12' cy='14' rx='8' ry='3.5'/%3E%3Cpath d='M4 14v4c0 2 3.6 3.5 8 3.5s8-1.5 8-3.5v-4'/%3E%3Cpath d='M7 3l4 8M17 3l-4 8'/%3E%3C/svg%3E")}
+.arm.drk:hover{background-color:#3a2c22}
+.clip.dr{cursor:pointer}
+.clip.dr canvas{opacity:.95}
+.dbox{width:min(980px,94vw)}
+.dhead{display:flex;align-items:center;gap:18px;margin-bottom:4px}
+.dhead h4{margin:0}
+.dnav{display:flex;align-items:center;gap:8px;margin-left:auto}
+.dnav b{font:700 17px var(--rock);color:var(--ochre)}
+.dnav small{font-size:12.5px;color:var(--mu);margin-right:4px}
+.dnav .btn{min-width:34px;padding:4px 10px;font-size:18px;line-height:1}
+.dseg{display:flex;border:1px solid #47362a;border-radius:16px;overflow:hidden}
+.dseg button{border:0;background:none;color:var(--mu);padding:6px 13px;font-size:13px;cursor:pointer}
+.dseg button.on{background:var(--ochre);color:#08080A}
+.dgrid{display:grid;gap:4px;align-items:center;margin-top:6px}
+.dn{font:13px "Franklin Gothic Medium",sans-serif;color:#cdb999;white-space:nowrap}
+.dc{height:24px;border-radius:5px;background:#1a1310;position:relative;cursor:pointer}
+.dc:hover{background:#2a1f19}
+.dc.b{margin-left:6px}
+.dc i{position:absolute;inset:3px;border-radius:3px;background:var(--ochre);pointer-events:none}
+.dbeat{display:grid;gap:4px;margin-top:5px;font:700 10px var(--rock);color:#6b5a45;text-align:center}
+.dbeat .b{margin-left:6px}
+.dbtns{display:flex;align-items:center;gap:10px;margin-top:16px}
+.dbtns .sp{flex:1}
