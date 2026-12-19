@@ -88,9 +88,15 @@ public:
     /** Listens to the originals for the drummer: tempo, first bar, energy per bar, and a copy
         of the drum stem if there is one (see drums/SongAnalysis.h). Emits "drumProgress". */
     void analyzeSong (std::function<void (juce::var)> done);
-    /** AI (Demucs): pulls the drums out of the main original into a muted original track
-        "Batería (IA)" that analyzeSong listens to. Emits "separateProgress". */
-    void separateDrums (std::function<void (juce::var)> done);
+    /** The maqueta: the song everything is recorded over, pinned at the top of the list. */
+    te::AudioTrack* maquetaTrack() const;
+    te::WaveAudioClip* maquetaClip() const;
+    /** AI (Demucs): splits the maqueta into 7 parts (voz, guitarra rítmica y lead, bajo, batería,
+        piano, otros), each an original track (room99Stem) routed into the maqueta, whose own clip
+        is then muted. Emits "separateProgress". Returns state plus leadShare (0..1). */
+    void separateSong (std::function<void (juce::var)> done);
+    /** Back to the whole song: removes the parts and unmutes the maqueta's clip. */
+    juce::var removeStems();
     /** The generator's plan (sections, style, locks...), kept as JSON text on the track. */
     juce::var setDrumPlan (const juce::String& trackId, const juce::String& plan);
     /** Sets the clip to totalBars bars, replaces the notes of the listed bars with notes
@@ -136,6 +142,8 @@ private:
     juce::String currentInput;          // Tracktion's device name, e.g. "Input channel 1"
     te::EditItemID armedTrackId;        // the track the user armed, kept across device changes
     bool singMode = false;
+    void addStems (te::WaveAudioClip&, const juce::File& dir);
+    void holdUndoStep();
     bool exporting = false, importing = false, cleaning = false, analysing = false, separating = false, choosingFiles = false, isShutDown = false;
 
     te::LevelMeasurer::Client inputMeterClient, outputMeterClient;

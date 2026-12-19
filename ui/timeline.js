@@ -7,6 +7,7 @@ import { setTrackProp, bindWheel } from './controls.js';
 import { openCleaner } from './cleaner.js';
 import { openDrums } from './drums.js';
 import { openDrummer } from './drummer.js';
+import { openQueOir, queOirLabel, onSeparation } from './maqueta.js';
 import { readPlan, STYLES } from './drumgen.js';
 
 const rows = $('#rows'), rin = $('#rin'), ruler = $('#ruler'), ticksEl = $('#ticks');
@@ -80,11 +81,12 @@ function trackHtml(t, L) {
   const sel = t.id === store.selTrack;
   const clips = t.clips.filter((c) => shown(t, c)).map((c) => clipHtml(c, t, L)).join('');
   const todo = mine && !t.clips.length ? `<div class="todo">${t.armed ? 'Lista para grabar · presiona R' : 'Sin grabar todavía'}</div>` : '';
-  return `<div class="trk ${dr ? 'mine dr' : mine ? 'mine' : 'o'}${sel ? ' sel' : ''}" data-tid="${esc(t.id)}" style="height:${mine ? H_MINE : H_ORIG}px">
+  const mq = !!t.maqueta, ql = mq ? queOirLabel(t) : '';
+  return `<div class="trk ${dr ? 'mine dr' : mine ? 'mine' : 'o'}${mq ? ' maq' : ''}${sel ? ' sel' : ''}" data-tid="${esc(t.id)}" style="height:${mine || mq ? H_MINE : H_ORIG}px">
   <div class="th">
     <div class="info">
-      <div class="nm">${dr ? '<button class="arm drk" data-act="drummer" title="Baterista: estilo, propuestas y partes"></button>' : mine ? `<button class="arm${t.armed ? ' on' : ''}" data-act="arm" title="${t.armed ? 'Pista armada: R graba aquí' : 'Armar para grabar'}"></button>` : ''}<b class="tname" title="Doble clic para renombrar">${esc(t.name)}</b></div>
-      ${mine ? `<span class="sub">${esc(subText(t))}</span>` : '<span class="otag">ORIGINAL</span>'}
+      <div class="nm">${dr ? '<button class="arm drk" data-act="drummer" title="Baterista: estilo, propuestas y partes"></button>' : mine ? `<button class="arm${t.armed ? ' on' : ''}" data-act="arm" title="${t.armed ? 'Pista armada: R graba aquí' : 'Armar para grabar'}"></button>` : ''}${mq ? PIN : ''}<b class="tname" title="Doble clic para renombrar">${esc(t.name)}</b></div>
+      ${mine ? `<span class="sub">${esc(subText(t))}</span>` : mq ? `<span class="mqrow"><span class="otag">MAQUETA</span>${ql ? `<button class="qbtn" data-act="queoir" title="Qué instrumentos de la maqueta oír">${ql}</button>` : ''}</span>` : '<span class="otag">ORIGINAL</span>'}
       <div class="vrow"><div class="vol" title="Volumen · doble clic = 0 dB"><div style="width:${(dbToPos(t.volume) * 100).toFixed(2)}%"></div></div><span class="num vt">${fmtDb(t.volume)}</span></div>
     </div>
     <span class="pan3" title="Paneo · arrastra arriba o abajo · doble clic = centro">${panHtml()}</span>
@@ -94,6 +96,7 @@ function trackHtml(t, L) {
 </div>`;
 }
 
+const PIN = '<svg class="pin" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M14 3l7 7-3 1-4 4 1 5-2 1-4-5-5 5-1-1 5-5-5-4 1-2 5 1 4-4z" fill="#BB7935"/></svg>';
 const IMPORT_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg>';
 
 const tpl = document.createElement('template');
@@ -106,6 +109,8 @@ const ph = ovEl.querySelector('.ph'), loopr = ovEl.querySelector('.loopr');
 
 // Con cada State solo se construyen las pistas cuyo contenido cambió; las demás se quedan
 // en su lugar (sin volver a calcular su estilo ni su layout, y con sus formas de onda ya pintadas).
+onSeparation(() => renderTracks());
+
 export function renderTracks() {
   const st = store.state;
   const L = lengthOf();
@@ -380,6 +385,7 @@ rin.addEventListener('click', (ev) => {
     else if (act === 'solo') setTrackProp(id, 'solo', !t.solo);
     else if (act === 'arm') setTrackProp(id, 'arm', !t.armed);
     else if (act === 'drummer') openDrummer(id, { atSec: store.tick.position });
+    else if (act === 'queoir') openQueOir(actEl);
     return;
   }
   const clipEl = ev.target.closest('.clip[data-cid]');

@@ -29,6 +29,11 @@ function applyState(st) {
   if (dragState.n > 0 || store.editing) { store.pendingState = st; return; }
   store.pendingState = null;
   for (const t of st.tracks) if (!Array.isArray(t.clips)) t.clips = [];
+  // las partes separadas por la IA viven dentro de la maqueta, que va fija arriba
+  const stems = st.tracks.filter((t) => t.stem);
+  st.tracks = st.tracks.filter((t) => !t.stem);
+  const mq = st.tracks.find((t) => t.id === st.maqueta);
+  if (mq) { mq.maqueta = true; mq.stems = stems; st.tracks = [mq, ...st.tracks.filter((t) => t !== mq)]; }
   store.state = st;
   if (st.transport) Object.assign(store.tick, st.transport);
   if (!trackById(store.selTrack)) {

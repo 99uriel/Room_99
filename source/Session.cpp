@@ -13,7 +13,7 @@ namespace
 {
     const juce::Identifier kindProperty ("room99Kind");
     const juce::String kindOriginal ("original"), kindMine ("mine"), kindDrums ("drums");
-    const juce::Identifier stemProperty ("room99Stem");
+    const juce::Identifier stemProperty ("room99Stem"), maquetaProperty ("room99Maqueta");
 
     te::MidiClip* drumClipOf (te::AudioTrack& t)
     {
@@ -299,7 +299,7 @@ void Session::detectKey (const juce::var& trackIds, std::function<void (juce::va
         {
             const bool pick = ! wanted.isEmpty() ? wanted.contains (t->itemID.toString())
                             : ! originalsOnly || t->state.getProperty (kindProperty).toString() == kindOriginal;
-            if (! pick) continue;
+            if (! pick || (wanted.isEmpty() && t->state.hasProperty (stemProperty))) continue;
             for (auto c : t->getClips())
                 if (auto w = dynamic_cast<te::WaveAudioClip*> (c))
                 {
@@ -905,6 +905,8 @@ juce::var Session::getState()
                          { "length",       std::max (60.0, std::ceil (edit->getLength().inSeconds()) + 5.0) },
                          { "transport",    getTransport() },
                          { "tracks",       tracks },
+                         { "maqueta",      maquetaTrack() != nullptr ? juce::var (maquetaTrack()->itemID.toString()) : juce::var() },
+                         { "separator",    room99::drums::separatorInstalled() },
                          { "inputs",       inputNames() },
                          { "currentInput", currentInput.isEmpty() ? juce::String() : inputDisplayName (currentInput) },
                          { "singMode",     singMode },
@@ -1488,17 +1490,19 @@ void Session::analyzeSong (std::function<void (juce::var)> done)
     for (auto t : te::getAudioTracks (*edit))
     {
         // the AI drum stem stays muted (it's already inside the song) but the drummer still hears it
-        const bool stem = t->state.getProperty (stemProperty).toString() == "drums";
+        const auto stemName = t->state.getProperty (stemProperty).toString();
+        const bool stem = stemName.isNotEmpty(), drumStem = stemName == "drums" || stemName == "bateria";
+        const bool maqueta = t == maquetaTrack();
 
-        if (t->state.getProperty (kindProperty).toString() != kindOriginal || (t->isMuted (false) && ! stem))
+        if (t->state.getProperty (kindProperty).toString() != kindOriginal || (stem && ! drumStem) || (t->isMuted (false) && ! stem && ! maqueta))
             continue;
 
         for (auto c : t->getClips())
-            if (auto w = dynamic_cast<te::WaveAudioClip*> (c); w != nullptr && ! w->isMuted())
+            if (auto w = dynamic_cast<te::WaveAudioClip*> (c); w != nullptr && (! w->isMuted() || maqueta))
             {
                 auto pos = w->getPosition();
                 auto name = (t->getName() + " " + w->getName()).toLowerCase();
-                bool drums = stem;
+                bool drums = drumStem;
                 for (auto& word : drumWords) drums = drums || name.contains (word);
                 sources.push_back ({ w->getOriginalFile(), pos.getOffset().inSeconds() * speed, pos.getLength().inSeconds() * speed,
                                      pos.getStart().inSeconds() * speed, juce::Decibels::decibelsToGain (w->getGainDB()), drums, ! stem });
@@ -1534,48 +1538,66 @@ void Session::analyzeSong (std::function<void (juce::var)> done)
     });
 }
 
-void Session::separateDrums (std::function<void (juce::var)> done)
+te::AudioTrack* Session::maquetaTrack() const
 {
-    auto fail = [&] (const juce::String& why) { done (makeObject ({ { "error", why } })); };
-
-    if (separating)
-        return fail (text ("Ya estoy separando la batería."));
-    if (isRecording() || ! canChangeStructure())
-        return fail (text ("Ahorita no se puede: termina de grabar o exportar."));
-    if (! room99::drums::separatorInstalled())
-        return fail (text ("No encuentro la IA que separa la batería (Demucs) en la carpeta herramientas."));
-
-    // the song itself: the longest clip on an original track that isn't already a drum stem
-    te::WaveAudioClip* song = nullptr;
+    // the one marked when the song was split, or else the longest original that isn't a stem
+    te::AudioTrack* best = nullptr;
+    double bestLen = 0;
     const juce::String drumWords[] = { "bater", "drum", "perc" };
 
     for (auto t : te::getAudioTracks (*edit))
     {
         if (t->state.getProperty (kindProperty).toString() != kindOriginal || t->state.hasProperty (stemProperty))
             continue;
+        if ((bool) t->state.getProperty (maquetaProperty, false))
+            return t;
 
         bool drums = false;
         for (auto& word : drumWords) drums = drums || t->getName().toLowerCase().contains (word);
 
         for (auto c : t->getClips())
-            if (auto w = dynamic_cast<te::WaveAudioClip*> (c); w != nullptr && ! drums
-                  && (song == nullptr || w->getPosition().getLength() > song->getPosition().getLength()))
-                song = w;
+            if (auto len = c->getPosition().getLength().inSeconds(); ! drums && len > bestLen)
+                best = t, bestLen = len;
     }
 
+    return best;
+}
+
+te::WaveAudioClip* Session::maquetaClip() const
+{
+    te::WaveAudioClip* best = nullptr;
+    if (auto t = maquetaTrack())
+        for (auto c : t->getClips())
+            if (auto w = dynamic_cast<te::WaveAudioClip*> (c); w != nullptr && (best == nullptr || w->getPosition().getLength() > best->getPosition().getLength()))
+                best = w;
+    return best;
+}
+
+void Session::separateSong (std::function<void (juce::var)> done)
+{
+    auto fail = [&] (const juce::String& why) { done (makeObject ({ { "error", why } })); };
+
+    if (separating)
+        return fail (text ("Ya estoy separando la canción."));
+    if (isRecording() || ! canChangeStructure())
+        return fail (text ("Ahorita no se puede: termina de grabar o exportar."));
+    if (! room99::drums::separatorInstalled())
+        return fail (text ("No encuentro la IA que separa la canción (Demucs) en la carpeta herramientas."));
+
+    auto song = maquetaClip();
     if (song == nullptr)
         return fail (text ("Primero importa la canción original."));
 
     auto source = song->getOriginalFile();
-    auto dest = source.getParentDirectory().getNonexistentChildFile (source.getFileNameWithoutExtension() + text (" - batería IA"), ".wav", false);
-    auto songTrack = song->getClipTrack()->itemID;
+    auto outDir = sessionFolder.getChildFile ("separada").getNonexistentChildFile (source.getFileNameWithoutExtension(), {}, false);
     auto songClip = song->itemID;
+    auto& formats = engine.getAudioFileFormatManager().readFormatManager;
     separating = true;
 
-    ioPool.addJob ([=, done = std::move (done), weak = juce::WeakReference<Session> (this)]
+    ioPool.addJob ([=, &formats, done = std::move (done), weak = juce::WeakReference<Session> (this)]
     {
         auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
-        auto err = room99::drums::separateDrums (source, dest, [job] { return job != nullptr && job->shouldExit(); },
+        auto err = room99::drums::separateSong (formats, source, outDir, [job] { return job != nullptr && job->shouldExit(); },
             [weak] (double p)
             {
                 juce::MessageManager::callAsync ([weak, p]
@@ -1594,44 +1616,102 @@ void Session::separateDrums (std::function<void (juce::var)> done)
             s->separating = false;
             auto clip = dynamic_cast<te::WaveAudioClip*> (te::findClipForID (*s->edit, songClip));
 
-            if (err.isNotEmpty() || ! dest.existsAsFile() || clip == nullptr)
+            if (err.isNotEmpty() || clip == nullptr)
             {
-                dest.deleteFile();
-                done (makeObject ({ { "error", err.isNotEmpty() ? err : text ("No se pudo separar la batería.") } }));
+                outDir.deleteRecursively();
+                done (makeObject ({ { "error", err.isNotEmpty() ? err : text ("No se pudo separar la canción.") } }));
                 return;
             }
 
-            // one stem at a time: a new separation replaces the old one
-            for (auto t : te::getAudioTracks (*s->edit))
-                if (t->state.getProperty (stemProperty).toString() == "drums")
-                    s->edit->deleteTrack (t);
-
-            auto after = te::findTrackForID (*s->edit, songTrack);
-            auto t = s->edit->insertNewAudioTrack (te::TrackInsertPoint (nullptr, after), nullptr);
-
-            if (t == nullptr)
-            {
-                done (makeObject ({ { "error", text ("No pude crear la pista de la batería.") } }));
-                return;
-            }
-
-            t->setName (text ("Batería (IA)"));
-            t->state.setProperty (kindProperty, kindOriginal, nullptr);
-            t->state.setProperty (stemProperty, "drums", nullptr);
-            t->setMute (true);
-
-            // the same place in the song as the original clip, then the same "Tono y velocidad"
-            auto pos = clip->getPosition();
-            const double ratio = clip->getSpeedRatio();
-            te::ClipPosition p { { pos.getStart(), pos.getLength() * ratio }, pos.getOffset() * ratio };
-
-            if (auto c = t->insertWaveClip (t->getName(), dest, p, false))
-                s->applyOriginalSettings (*c, clip->getPitchChange(), ratio);
-
-            s->markChanged();
-            done (s->getState());
+            s->addStems (*clip, outDir);
+            auto r = s->getState();
+            auto info = juce::JSON::parse (outDir.getChildFile ("info.json"));
+            r.getDynamicObject()->setProperty ("leadShare", info.getProperty ("leadShare", 0.0));
+            done (r);
         });
     });
+}
+
+void Session::holdUndoStep()
+{
+    // Tracktion starts a new undo step on a timer; new clips keep adjusting themselves for a moment
+    auto hold = std::make_shared<te::Edit::UndoTransactionInhibitor> (*edit);
+    juce::Timer::callAfterDelay (2000, [hold] {});
+}
+
+void Session::addStems (te::WaveAudioClip& clip, const juce::File& dir)
+{
+    // what the separated parts are called, in the order they show in "Qué oír"
+    static const char* const parts[][2] = { { "voz", "Voz" }, { "guitarra_ritmica", "Guitarra rítmica" }, { "guitarra_lead", "Guitarra lead" },
+                                            { "bajo", "Bajo" }, { "bateria", "Batería" }, { "piano", "Piano" }, { "otros", "Otros" } };
+    auto* maqueta = dynamic_cast<te::AudioTrack*> (clip.getClipTrack());
+    if (maqueta == nullptr)
+        return;
+
+    // one undo step for the whole separation, including the clips' own follow-up changes
+    edit->getUndoManager().beginNewTransaction();
+    holdUndoStep();
+
+    // the stems this replaces: their muted state carries over by name
+    std::map<juce::String, bool> wasOn;
+    for (auto t : te::getAudioTracks (*edit))
+        if (t->state.hasProperty (stemProperty))
+        {
+            wasOn[t->state.getProperty (stemProperty).toString()] = ! t->isMuted (false);
+            edit->deleteTrack (t);
+        }
+
+    maqueta->state.setProperty (maquetaProperty, true, nullptr);
+    clip.setMuted (true);   // the parts play instead, through the maqueta's fader and pan
+
+    auto pos = clip.getPosition();
+    const double ratio = clip.getSpeedRatio();
+    const te::ClipPosition p { { pos.getStart(), pos.getLength() * ratio }, pos.getOffset() * ratio };
+    te::Track* after = maqueta;
+
+    for (auto& part : parts)
+    {
+        auto file = dir.getChildFile (juce::String (part[0]) + ".wav");
+        if (! file.existsAsFile())
+            continue;
+
+        auto t = edit->insertNewAudioTrack (te::TrackInsertPoint (nullptr, after), nullptr);
+        if (t == nullptr)
+            continue;
+
+        t->setName (text (part[1]));
+        t->state.setProperty (kindProperty, kindOriginal, nullptr);
+        t->state.setProperty (stemProperty, part[0], nullptr);
+        t->getOutput().setOutputToTrack (maqueta);
+        if (auto it = wasOn.find (part[0]); it != wasOn.end() && ! it->second)
+            t->setMute (true);
+
+        if (auto c = t->insertWaveClip (t->getName(), file, p, false))
+            applyOriginalSettings (*c, clip.getPitchChange(), ratio);
+
+        after = t.get();
+    }
+
+    markChanged();
+}
+
+juce::var Session::removeStems()
+{
+    if (isRecording() || ! canChangeStructure())
+        return getState();
+
+    edit->getUndoManager().beginNewTransaction();
+    holdUndoStep();
+
+    for (auto t : te::getAudioTracks (*edit))
+        if (t->state.hasProperty (stemProperty))
+            edit->deleteTrack (t);
+
+    if (auto c = maquetaClip())
+        c->setMuted (false);
+
+    markChanged();
+    return getState();
 }
 
 juce::var Session::setDrumPlan (const juce::String& trackId, const juce::String& plan)
