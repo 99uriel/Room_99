@@ -1050,6 +1050,7 @@ void KeyDetector::analyse (std::vector<ClipSource> sources, Done done, Progress 
 
     pool.addJob ([job, weak = juce::WeakReference<KeyDetector> (this), fm = formats, clips = std::move (sources)]
     {
+        const juce::ScopedNoDenormals noDenormals;
         auto keepGoing = [&job, &weak] (double p)
         {
             if (job->cancelled.load())

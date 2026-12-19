@@ -54,18 +54,18 @@ namespace room99::assistant
         Session& session;
         Emitter emit;
         std::shared_ptr<Run> run;
-        juce::ThreadPool pool { juce::ThreadPoolOptions{}.withNumberOfThreads (1) };
+        juce::ThreadPool pool { juce::ThreadPoolOptions{}.withNumberOfThreads (4) };
         double lastProgress = 0.0;
 
         void step();
-        void stepFinished();
+        void stepFinished (int job);
         void startRender (int trackIndex);   // -1 = the whole song through the master plugins
         void finish();
         void stopRun (bool callCompletion);
         juce::var applyOne (const juce::var& action);
         void timerCallback() override;
 
-        static void continueLater (std::weak_ptr<Run>);
+        static void continueLater (std::weak_ptr<Run>, int job);
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Assistant)
     };

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <atomic>
 #include <cmath>
 #include <map>
@@ -327,6 +328,8 @@ namespace
                          double timelineStart, float gainL, float gainR, Frames& frames,
                          const std::atomic<bool>& cancelled, Stereo* stereo = nullptr)
     {
+        // In silence the K-weighting filters decay into denormals, which are many times slower.
+        const juce::ScopedNoDenormals noDenormals;
         constexpr int chunk = 16384;
         const auto numChannels = (int) std::min (2u, reader.numChannels);
         juce::AudioBuffer<float> buffer (std::max (1, numChannels), chunk);
@@ -450,6 +453,7 @@ namespace
     void mixDown (std::vector<TrackData>& tracks, MixData& mix, const juce::File& folder, double sampleRate,
                   juce::AudioFormatManager& formats, const std::atomic<bool>& cancelled)
     {
+        const juce::ScopedNoDenormals noDenormals;
         std::vector<std::unique_ptr<juce::AudioFormatReader>> readers;
         juce::int64 length = 0;
 
@@ -1854,7 +1858,8 @@ struct Assistant::Run
     size_t next = 0;
     int stepsDone = 0, totalSteps = 1, tracksToListen = 0, tracksListened = 0;
     juce::String label;
-    std::shared_ptr<te::EditRenderer::Handle> renderHandle;
+    int active = 0;                     // renders and file reads running now
+    std::map<int, std::shared_ptr<te::EditRenderer::Handle>> renders;   // by track index; -1 = master
 
     JUCE_DECLARE_NON_COPYABLE (Run)
 };
@@ -2057,7 +2062,7 @@ void Assistant::stopRun (bool callCompletion)
 
     auto r = std::exchange (run, nullptr);
     r->cancelled = true;
-    r->renderHandle.reset();                // cancels the render and joins its thread
+    r->renders.clear();                     // cancels the renders and joins their threads
     pool.removeAllJobs (true, 10000);       // the jobs check `cancelled` every few milliseconds
 
     if (! callCompletion)
@@ -2073,22 +2078,23 @@ void Assistant::stopRun (bool callCompletion)
         done (makeObject ({ { "cancelled", true } }));
 }
 
-void Assistant::continueLater (std::weak_ptr<Run> weak)
+void Assistant::continueLater (std::weak_ptr<Run> weak, int job)
 {
-    juce::MessageManager::callAsync ([weak]
+    juce::MessageManager::callAsync ([weak, job]
     {
         // `owner` is only used while the run isn't cancelled: the destructor cancels it first.
         if (auto r = weak.lock(); r != nullptr && ! r->cancelled && r->owner != nullptr)
-            r->owner->stepFinished();
+            r->owner->stepFinished (job);
     });
 }
 
-void Assistant::stepFinished()
+void Assistant::stepFinished (int job)
 {
     if (run == nullptr)
         return;
 
-    run->renderHandle.reset();   // that render has called back already, so this join is immediate
+    run->renders.erase (job);   // that render has called back already, so this join is immediate
+    --run->active;
     ++run->stepsDone;
     step();
 }
@@ -2103,7 +2109,10 @@ void Assistant::step()
     auto& formats = r->edit.engine.getAudioFileFormatManager().readFormatManager;
 
     // 1. Each track: audible ones rendered through their pedals and fader, muted ones from their files.
-    while (r->next < r->tracks.size())
+    // Several at once: each track's render has its own plugins, so they don't share anything.
+    const int maxAtOnce = juce::jlimit (2, 6, juce::SystemStats::getNumPhysicalCpus() / 2);
+
+    while (r->next < r->tracks.size() && r->active < maxAtOnce)
     {
         const auto index = r->next++;
         auto& t = r->tracks[index];
@@ -2113,6 +2122,7 @@ void Assistant::step()
 
         r->label = text ("Escuchando ") + quoted (t.name) + " (" + juce::String (++r->tracksListened)
                  + " de " + juce::String (r->tracksToListen) + ")";
+        ++r->active;
 
         if (t.audible && t.stem.isEmpty())   // a part alone renders silent: it plays through the maqueta
         {
@@ -2129,18 +2139,20 @@ void Assistant::step()
                     job->tracks[index].source = "clips";
                 }
 
-                continueLater (weak);
+                continueLater (weak, (int) index);
             });
         }
-
-        return;
     }
+
+    if (r->next < r->tracks.size() || r->active > 0)
+        return;   // the rest start as these finish
 
     // 2. The mix bus, before the master plugins.
     if (! r->mixStarted)
     {
         r->mixStarted = true;
         r->label = text ("Midiendo la canción completa");
+        ++r->active;
 
         pool.addJob ([weak = std::weak_ptr<Run> (r), &formats]
         {
@@ -2152,7 +2164,7 @@ void Assistant::step()
                     job->mix.post = job->mix.pre;   // nothing on the master: the export sounds the same
             }
 
-            continueLater (weak);
+            continueLater (weak, -2);
         });
 
         return;
@@ -2163,6 +2175,7 @@ void Assistant::step()
     {
         r->masterStarted = true;
         r->label = text ("Escuchando el máster");
+        ++r->active;
         startRender (-1);
         return;
     }
@@ -2180,7 +2193,19 @@ void Assistant::startRender (int trackIndex)
     params.audioFormat        = r.edit.engine.getAudioFileFormatManager().getWavFormat();
     params.bitDepth           = 32;      // float: levels over 0 dBFS survive, so they can be measured
     params.sampleRateForAudio = r.sampleRate;
-    params.time               = te::TimeRange (te::TimePosition(), te::TimeDuration::fromSeconds (r.seconds));
+    auto seconds = r.seconds;
+
+    // A track only needs rendering until its last clip ends, plus room for reverb and delay tails;
+    // the rest of its frames stay silent.
+    if (trackIndex >= 0 && ! r.tracks[(size_t) trackIndex].bus)
+    {
+        double end = 0.0;
+        for (auto& c : r.tracks[(size_t) trackIndex].clips)
+            end = std::max (end, c.start + c.length);
+        seconds = std::min (seconds, end + 8.0);
+    }
+
+    params.time               = te::TimeRange (te::TimePosition(), te::TimeDuration::fromSeconds (seconds));
     params.usePlugins         = true;
     params.useMasterPlugins   = trackIndex < 0;
     params.canRenderInMono    = false;
@@ -2191,7 +2216,7 @@ void Assistant::startRender (int trackIndex)
     r.edit.getTransport().stop (false, false);
 
     // The callback runs on the render thread: the analysis of the file stays there.
-    r.renderHandle = te::EditRenderer::render (std::move (params),
+    r.renders[trackIndex] = te::EditRenderer::render (std::move (params),
                                                [weak = std::weak_ptr<Run> (run), trackIndex, &formats]
                                                (tl::expected<juce::File, std::string> result)
     {
@@ -2221,7 +2246,7 @@ void Assistant::startRender (int trackIndex)
             }
         }
 
-        continueLater (weak);
+        continueLater (weak, trackIndex);
     });
 }
 
@@ -2255,8 +2280,13 @@ void Assistant::timerCallback()
         return;
     }
 
-    const auto current = run->renderHandle != nullptr ? 0.9 * run->renderHandle->getProgress() : 0.5;
-    const auto progress = juce::jlimit (0.0, 0.98, (run->stepsDone + current) / std::max (1, run->totalSteps));
+    double current = 0.5 * run->active;   // file reads: halfway, as before
+
+    for (auto& [index, handle] : run->renders)
+        if (handle != nullptr)
+            current += 0.9 * handle->getProgress() - 0.5;
+
+    const auto progress = juce::jlimit (0.0, 0.98, (run->stepsDone + std::max (0.0, current)) / std::max (1, run->totalSteps));
     lastProgress = std::max (lastProgress, progress);
 
     emit ("assistantProgress", makeObject ({ { "progress", lastProgress }, { "label", run->label } }));

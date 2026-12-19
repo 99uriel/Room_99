@@ -87,6 +87,7 @@ namespace
             lookahead = std::max (1, (int) std::round (0.0015 * sampleRate));
             delay.setSize (2, lookahead + 1);
             limiterReq.assign ((size_t) lookahead + 1, 1.0f);
+            minQueue.assign ((size_t) lookahead + 2, {});
             stBlock = std::max (1, (int) (0.1 * sampleRate));
             kShelf = juce::IIRCoefficients::makeHighShelf (sampleRate, 1681.97, 0.7071752, juce::Decibels::decibelsToGain (3.99984f));
             kHigh  = juce::IIRCoefficients::makeHighPass  (sampleRate, 38.135, 0.5003270);
@@ -109,6 +110,8 @@ namespace
 
             delay.clear();
             std::fill (limiterReq.begin(), limiterReq.end(), 1.0f);
+            qHead = qSize = 0; sampleCount = 0;
+            glueGain = 1.0f; glueStep = 0.0f; glueLeft = 0;
             delayPos = 0;
             env = 0.0f; limGain = 1.0f; smoothGain = -1.0f;
             lastBass = lastMid = lastTreble = 1000.0f;
@@ -121,6 +124,7 @@ namespace
                 return;
 
             SCOPED_REALTIME_CHECK
+            const juce::ScopedNoDenormals noDenormals;
             auto& buf = *fc.destBuffer;
             const int n = fc.bufferNumSamples, start = fc.bufferStartSample;
 
@@ -162,10 +166,19 @@ namespace
 
                 const float level = std::max (std::abs (l), std::abs (r));
                 env = level > env ? att * env + (1.0f - att) * level : rel * env + (1.0f - rel) * level;
-                const float envDb = juce::Decibels::gainToDecibels (env, -100.0f);
-                const float grDb = envDb > threshold ? (envDb - threshold) * (1.0f - 1.0f / ratio) : 0.0f;
-                const float cg = juce::Decibels::decibelsToGain (-grDb);
-                l *= cg; r *= cg;
+
+                // The envelope moves over tens of ms: its gain is worked out every 16 samples
+                // (a third of a ms) and ramped in between, instead of a log and a pow per sample.
+                if (glueLeft-- <= 0)
+                {
+                    const float envDb = juce::Decibels::gainToDecibels (env, -100.0f);
+                    const float grDb = envDb > threshold ? (envDb - threshold) * (1.0f - 1.0f / ratio) : 0.0f;
+                    glueStep = (juce::Decibels::decibelsToGain (-grDb) - glueGain) / 16.0f;
+                    glueLeft = 15;
+                }
+
+                glueGain += glueStep;
+                l *= glueGain; r *= glueGain;
 
                 const float mMid = 0.5f * (l + r), side = 0.5f * (l - r) * w;
                 smoothGain += (targetGain - smoothGain) * 0.0005f;
@@ -184,9 +197,20 @@ namespace
                     delay.setSample (1, delayPos, r);
                     limiterReq[(size_t) delayPos] = need;
 
-                    float windowMin = 1.0f;
-                    for (auto v : limiterReq)
-                        windowMin = std::min (windowMin, v);
+                    // Smallest need over the last lookahead + 1 samples, as a running minimum
+                    // (a queue of rising values) instead of scanning the whole window per sample.
+                    const auto cap = (int) minQueue.size();
+                    while (qSize > 0 && minQueue[(size_t) ((qHead + qSize - 1) % cap)].value >= need)
+                        --qSize;
+                    minQueue[(size_t) ((qHead + qSize) % cap)] = { sampleCount, need };
+                    ++qSize;
+                    while (minQueue[(size_t) qHead].at <= sampleCount - (lookahead + 1))
+                    {
+                        qHead = (qHead + 1) % cap;
+                        --qSize;
+                    }
+                    ++sampleCount;
+                    const float windowMin = minQueue[(size_t) qHead].value;
 
                     limGain = windowMin < limGain ? windowMin : limRel * limGain + (1.0f - limRel) * windowMin;
 
@@ -220,6 +244,12 @@ namespace
         int lookahead = 72, delayPos = 0;
         juce::AudioBuffer<float> delay;
         std::vector<float> limiterReq;
+        struct Need { juce::int64 at = 0; float value = 1.0f; };
+        std::vector<Need> minQueue;
+        int qHead = 0, qSize = 0;
+        juce::int64 sampleCount = 0;
+        float glueGain = 1.0f, glueStep = 0.0f;
+        int glueLeft = 0;
         float env = 0.0f, limGain = 1.0f, smoothGain = -1.0f;
 
         int stBlock = 4800, stCount = 0, blockIndex = 0, blocksFilled = 0;
@@ -287,14 +317,19 @@ namespace
     }
 
     //==============================================================================
-    /** Renders the whole song through the master and hands back the file (on the message thread). */
+    double tilt (const juce::File&);
+
+    /** Renders the whole song through the master, measures it on the render thread (so the screen
+        never waits for it) and hands back the result on the message thread. */
+    struct Measured { bool ok = false; room99::exporter::Loudness loudness; double tilt = 0.0; };
+
     struct RenderJob
     {
         std::shared_ptr<te::EditRenderer::Handle> handle;
         std::unique_ptr<juce::TemporaryFile> file;
     };
 
-    void renderSong (te::Edit& edit, std::function<void (juce::File)> then)
+    void renderSong (te::Edit& edit, bool wantTilt, std::function<void (const Measured&)> then)
     {
         auto job = std::make_shared<RenderJob>();
         job->file = std::make_unique<juce::TemporaryFile> (".wav");
@@ -308,13 +343,23 @@ namespace
         params.useMasterPlugins   = true;
         params.canRenderInMono    = false;
 
-        job->handle = te::EditRenderer::render (std::move (params), [job, then] (tl::expected<juce::File, std::string> result)
+        job->handle = te::EditRenderer::render (std::move (params), [job, then, wantTilt] (tl::expected<juce::File, std::string> result)
         {
-            juce::MessageManager::callAsync ([job, then, ok = result.has_value()]
+            Measured m;
+            m.ok = result.has_value() && result->existsAsFile();
+
+            if (m.ok)
+            {
+                m.loudness = room99::exporter::measure (*result);
+                if (wantTilt)
+                    m.tilt = tilt (*result);
+            }
+
+            juce::MessageManager::callAsync ([job, then, m]
             {
                 job->handle.reset();   // ends the render status before anything rebuilds the graph
-                then (ok ? job->file->getFile() : juce::File());
                 job->file.reset();
+                then (m);
             });
         });
     }
@@ -323,16 +368,16 @@ namespace
     void verifyPass (te::Edit& edit, double before, std::function<void (juce::var)> finish, int pass,
                      float prevGain = 0.0f, double prevLufs = 0.0)
     {
-        renderSong (edit, [&edit, before, finish, pass, prevGain, prevLufs] (juce::File f)
+        renderSong (edit, false, [&edit, before, finish, pass, prevGain, prevLufs] (const Measured& f)
         {
             auto* mp = find (edit);
-            if (mp == nullptr || ! f.existsAsFile())
+            if (mp == nullptr || ! f.ok)
             {
                 finish (makeObject ({ { "error", text ("No se pudo medir la canción.") } }));
                 return;
             }
 
-            const auto l = room99::exporter::measure (f);
+            const auto& l = f.loudness;
             const auto target = (double) mp->state.getProperty (targetId, -14.0);
             const auto old = mp->gain->getCurrentValue();
             // How many dB the song comes up per dB of gain (less than 1 once the limiter works).
@@ -364,6 +409,7 @@ namespace
     /** Treble minus bass energy (dB) of a rendered mix: how bright or dark it is. */
     double tilt (const juce::File& f)
     {
+        const juce::ScopedNoDenormals noDenormals;
         juce::WavAudioFormat wav;
         std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (f.createInputStream().release(), true));
         if (reader == nullptr)
@@ -532,13 +578,13 @@ void calibrate (te::Edit& edit, bool choosePreset, std::function<void (juce::var
     {
         if (auto* mp = find (edit)) mp->mode = MasterPlugin::noGain;
 
-        renderSong (edit, [&edit, st, verify, fail] (juce::File f)
+        renderSong (edit, false, [&edit, st, verify, fail] (const Measured& f)
         {
             auto* mp = find (edit);
-            if (mp == nullptr || ! f.existsAsFile()) { fail(); return; }
+            if (mp == nullptr || ! f.ok) { fail(); return; }
             mp->mode = MasterPlugin::normal;
 
-            const auto l = room99::exporter::measure (f);
+            const auto& l = f.loudness;
             if (l.lufs <= -99.0) { fail(); return; }
 
             const auto target = (double) mp->state.getProperty (targetId, -14.0);
@@ -556,13 +602,13 @@ void calibrate (te::Edit& edit, bool choosePreset, std::function<void (juce::var
 
     // 1) everything off: how bright or dark the mix is picks the preset
     m->mode = MasterPlugin::bypassAll;
-    renderSong (edit, [&edit, level, fail] (juce::File f)
+    renderSong (edit, true, [&edit, level, fail] (const Measured& f)
     {
         auto* mp = find (edit);
-        if (mp == nullptr || ! f.existsAsFile()) { fail(); return; }
+        if (mp == nullptr || ! f.ok) { fail(); return; }
         mp->mode = MasterPlugin::normal;
 
-        const auto t = tilt (f);
+        const auto t = f.tilt;
         applyPreset (*mp, *findPreset (t < -26.0 ? "brillante" : t > -12.0 ? "calido" : "natural"));
         level();
     });

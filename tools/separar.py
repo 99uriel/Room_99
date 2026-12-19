@@ -62,7 +62,10 @@ def main(src, out, prog):
             done = (d["model_idx_in_bag"] + d["segment_offset"] / max(1, d["audio_length"])) / d["models"]
             report("%.3f" % (0.05 + 0.85 * min(1.0, done)))
 
-    sep = Separator(model="htdemucs_6s", callback=cb)
+    # overlap 0.1 en vez de 0.25: un 25 % más rápido, con la misma separación a oído.
+    # Con una tarjeta NVIDIA que PyTorch pueda usar, va en la GPU (varias veces más rápido).
+    device = "cuda" if th.cuda.is_available() else "cpu"
+    sep = Separator(model="htdemucs_6s", overlap=0.1, device=device, callback=cb)
     report("0.05")
     _, stems = sep.separate_audio_file(src)
     report("0.92")

@@ -118,6 +118,7 @@ namespace
     /** High-pass, a slow leveler, a compressor, presence, and peaks at -1 dBFS. */
     void level (juce::AudioBuffer<float>& b, double rate, int strength)
     {
+        const juce::ScopedNoDenormals noDenormals;
         auto numCh = b.getNumChannels(), n = b.getNumSamples();
         auto s = juce::jlimit (0, 2, strength);
 
