@@ -5,6 +5,7 @@
 import { call, on, isMock } from './bridge.js';
 import { esc, toast, MINUS } from './kit.js';
 import { store, hooks } from './store.js';
+import { maqueta, stemsOf, separate, separation, onSeparation } from './maqueta.js';
 
 const A = {
   open: false,
@@ -16,7 +17,11 @@ const A = {
   working: new Set(),     // sugerencias aplicándose ahora
   hint: '',
   root: null,
+  tab: 'match',           // 'match' = Que suene como la original · 'platform' = Para plataformas
+  amount: new Map(),      // id de comparación -> "Qué tanto" (0..100)
 };
+
+onSeparation(() => { if (A.open && !A.busy) render(); });
 
 const BANDS = [
   ['low', 'Graves', 'debajo de 150 Hz'],
@@ -92,9 +97,13 @@ function render() {
     return;
   }
 
+  const tabs = `<div class="mx-mode" role="tablist">
+<button role="tab" data-act="tab" data-tab="match" class="${A.tab === 'match' ? 'on' : ''}">Que suene como la original</button>
+<button role="tab" data-act="tab" data-tab="platform" class="${A.tab === 'platform' ? 'on' : ''}">Para plataformas</button></div>`;
   const rep = A.result?.report;
+  if (A.tab === 'match') { renderMatch(body, foot, tabs, rep); body.scrollTop = top; return; }
   if (!rep) {
-    body.innerHTML = `<div class="as-intro">
+    body.innerHTML = tabs + `<div class="as-intro">
 <p class="as-lead">Escucho cada pista y la canción completa, y te digo qué cambiar para que tu cover suene parejo y listo para subir.</p>
 <ul class="as-checks">
   <li><b>Volumen de tu voz</b> contra la música, comparado con la voz original.</li>
@@ -111,7 +120,7 @@ function render() {
   const order = { master: 0, mine: 1, original: 2 };
   const cards = (rep.cards || []).slice().sort((a, b) => (order[a.kind] ?? 3) - (order[b.kind] ?? 3));
   const pending = pendingSuggestions();
-  let html = '';
+  let html = tabs;
   if (rep.summary?.length) {
     html += `<section class="as-sum"><small>EN RESUMEN</small><ul>${rep.summary.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></section>`;
   }
@@ -223,7 +232,178 @@ function onClick(e) {
   else if (act === 'apply') applyOne(findSuggestion(b.dataset.sid));
   else if (act === 'undo') undo(b.dataset.sid);
   else if (act === 'all') applyAll();
+  else if (act === 'tab') { A.tab = b.dataset.tab; render(); }
+  else if (act === 'match') matchApply(b.dataset.mid);
+  else if (act === 'matchUndo') undo(b.dataset.mid);
+  else if (act === 'matchAll') matchAll();
+  else if (act === 'separate') separate();
 }
+
+// ───────────────────── Que suene como la original ─────────────────────
+const LABELS = ['Graves', 'Cuerpo', 'Medios', 'Presencia', 'Brillo', 'Aire'];
+const BAND_WORDS = ['graves', 'cuerpo', 'medios', 'presencia', 'brillo', 'aire'];
+const MINE_WORDS = { vocal: 'tu voz', guitar: 'tu guitarra', bass: 'tu bajo', drums: 'tu batería', keys: 'tu piano' };
+const ORIG_WORDS = { vocal: 'la voz original', guitar: 'la guitarra original', bass: 'el bajo original', drums: 'la batería original', keys: 'el piano original' };
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const amountOf = (m) => A.amount.get(m.id) ?? 70;
+
+function renderMatch(body, foot, tabs, rep) {
+  const mq = maqueta();
+  const parts = stemsOf(mq);
+  const sep = separation();
+  const list = rep?.match || [];
+  let html = tabs;
+
+  if (!mq) {
+    html += '<p class="as-lead">Primero importa la canción original: la Maqueta es con la que comparo tus pistas.</p>';
+  } else if (!parts.length) {
+    html += `<div class="mx-ref">Para comparar instrumento por instrumento necesito la canción separada en partes (voz, guitarras, bajo, batería, piano).</div>
+<button class="btn pri as-big" data-act="separate"${sep ? ' disabled' : ''}>${sep ? `Separando… ${Math.round((sep.progress || 0) * 100)} %` : '🤖 Separar la canción con IA'}</button>
+<p class="as-small">Tarda más o menos lo que dura la canción y funciona sin internet.</p>`;
+
+  } else if (!rep) {
+    html += `<div class="mx-ref">Comparo cada pista tuya con su parte de <b>${esc(mq.name)}</b>: tono, volumen, lugar en el estéreo y cuánta reverb lleva. Así tu cover queda con el mismo carácter de la canción.</div>
+<p class="as-small">Nombra tus pistas como Voz, Guitarra (o Guitarra lead), Bajo, Piano o Batería para que sepa con qué parte compararlas. No cambio nada hasta que presiones <b>Igualar</b>.</p>`;
+  } else if (!list.length) {
+    html += `<div class="mx-ref">No encontré pistas tuyas que comparar con <b>${esc(mq.name)}</b>.</div>
+<p class="as-small">Necesito una pista tuya con sonido y con nombre de instrumento (Voz, Guitarra, Bajo, Piano o Batería). Si la grabaste hace poco, analiza de nuevo.</p>`;
+  } else {
+    html += `<div class="mx-ref">Comparé tus pistas con <b>${esc(mq.name)}</b>, instrumento por instrumento: tono, volumen, lugar en el estéreo y cuánta reverb lleva. Así tu cover queda con el mismo carácter de la canción.</div>`;
+    html += list.map(matchCard).join('');
+    if (A.hint) html += `<p class="as-hint">${esc(A.hint)}</p>`;
+  }
+  body.innerHTML = html;
+  body.querySelectorAll('input.mx-amt').forEach((r) => r.addEventListener('input', () => {
+    A.amount.set(r.dataset.mid, +r.value);
+    const card = r.closest('.mx-c');
+    card.querySelector('.mx-pc').textContent = r.value + ' %';
+    r.style.setProperty('--v', r.value + '%');
+    const m = list.find((x) => x.id === r.dataset.mid);
+    if (m) card.querySelector('.mx-what').textContent = matchText(m, +r.value / 100);
+  }));
+
+  const pending = list.filter((m) => m.changes > 0 && !A.applied.has(m.id));
+  foot.innerHTML = !mq || !parts.length ? '' : !rep
+    ? '<button class="btn pri as-big" data-act="analyze">Comparar con la original</button>'
+    : (pending.length ? `<button class="btn pri" data-act="matchAll">Igualar todo <span class="num">(${pending.length})</span></button>`
+      : `<span class="as-done">${list.length ? 'Todo igualado' : ''}</span>`) +
+      '<button class="btn as-ghost" data-act="analyze">Analizar de nuevo</button>';
+}
+
+function curveSvg(m) {
+  const W = 390, H = 74;
+  const o = m.curves.original, y0 = m.curves.mine;
+  const valid = o.map((v, i) => v > -40 || y0[i] > -40);
+  const pts = o.filter((v, i) => valid[i]);
+  const centre = pts.length ? pts.reduce((a, b) => a + b, 0) / pts.length : 0;
+  const all = o.concat(y0).filter((v, i) => valid[i % 6]).map((v) => Math.abs(v - centre));
+  const span = Math.max(8, ...all) * 1.15;
+  const x = (i) => 8 + i * (W - 16) / 5;
+  const y = (v) => H / 2 - clamp((v - centre) / span, -1, 1) * (H / 2 - 4);
+  const path = (a) => a.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1)).join(' ');
+  return `<svg viewBox="0 0 ${W} ${H + 14}" width="100%" aria-hidden="true"><line x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}" stroke="#3a2c22"/>
+<path d="${path(o)}" fill="none" stroke="#8fa38a" stroke-width="2.5" stroke-dasharray="5 4"/><path d="${path(y0)}" fill="none" stroke="#BB7935" stroke-width="3"/>
+${LABELS.map((l, i) => `<text x="${x(i)}" y="${H + 11}" fill="#ecd8b8" opacity=".55" font-size="9.5" text-anchor="${i === 0 ? 'start' : i === 5 ? 'end' : 'middle'}">${l}</text>`).join('')}</svg>`;
+}
+
+function matchCard(m) {
+  const id = esc(m.id);
+  const done = A.applied.has(m.id);
+  const busy = A.working.has(m.id);
+  const amt = amountOf(m);
+  const st = m.changes ? (m.changes === 1 ? '1 cambio' : `${m.changes} cambios`) : 'Ya se parece';
+  let act;
+  if (!m.changes) act = '<p class="mx-what">Nada que cambiar: ya suena como la original.</p>';
+  else if (done) act = `<div class="mx-do"><span class="as-done">Igualado a ${A.applied.get(m.id)?.amount ?? amt} %</span><button class="as-undo" data-act="matchUndo" data-mid="${id}">Deshacer</button></div>`;
+  else {
+    act = `<div class="mx-do"><button class="mx-bt" data-act="match" data-mid="${id}"${busy ? ' disabled' : ''}>${busy ? 'Igualando…' : 'Igualar a la original'}</button>
+<label class="mx-amt-l">Qué tanto: <b class="num mx-pc">${amt} %</b><input type="range" class="mx-amt" min="10" max="100" step="5" value="${amt}" data-mid="${id}" style="--v:${amt}%" aria-label="Qué tanto igualar"></label></div>
+<p class="mx-what">${esc(matchText(m, amt / 100))}</p>`;
+  }
+  return `<article class="mx-c${done ? ' done' : ''}" data-card="${id}">
+<h4>${esc(m.title)} <small>vs ${esc(m.versus)}</small><span class="st${m.changes ? '' : ' ok'}">${st}</span></h4>
+<div class="mx-curve">${curveSvg(m)}<div class="mx-lg"><span><i style="background:#BB7935"></i>Tu toma</span><span><i style="background:#8fa38a"></i>La original (separada con IA)</span></div></div>
+<div class="mx-m">${m.metrics.map((x) => `<div>${esc(x.label)}<b class="${x.ok ? '' : 'w'}">${esc(x.value)}${x.ok && x.value !== '—' ? ' ✓' : ''}</b></div>`).join('')}</div>
+${act}</article>`;
+}
+
+// Qué haría con "Qué tanto" = k (0..1), en palabras.
+function matchText(m, k) {
+  const p = m.plan || {};
+  const out = [];
+  if (p.eq) {
+    const more = [], less = [];
+    m.diff.forEach((d, i) => { if (Math.abs(d * k) >= 1.5) (d > 0 ? more : less).push(BAND_WORDS[i]); });
+    const w = [less.length ? 'menos ' + less.join(' y ') : '', more.length ? 'más ' + more.join(' y ') : ''].filter(Boolean).join(', ');
+    out.push(`pongo un EQ que copia el tono de ${ORIG_WORDS[m.role] || 'la original'}${w ? ` (${w})` : ''}`);
+  }
+  if (p.volume) {
+    const d = p.volume.delta * k;
+    out.push(`${d > 0 ? 'subo' : 'bajo'} ${MINE_WORDS[m.role] || 'tu pista'} ${num(Math.abs(d))} dB`);
+  }
+  if (p.reverb) {
+    const wet = clamp(p.reverb.base + p.reverb.delta * k, 0, 1);
+    out.push(p.reverb.delta >= 0 ? `le doy reverb al ${Math.round(wet * 100)} %` : `le bajo la reverb al ${Math.round(wet * 100)} %`);
+  }
+  if (p.pan) {
+    // Se describe dónde queda el sonido (como en la original), no la posición de la perilla.
+    const side = p.pan.delta < 0 ? 'izquierda' : 'derecha';
+    const pr = m.role === 'bass' || m.role === 'keys' ? 'lo' : 'la';
+    if (p.pan.wide) out.push(`${pr} abro a la ${side}, como en la original`);
+    else if (p.pan.where === 'centro') out.push(k >= 0.95 ? `${pr} paso al centro, como en la original` : `${pr} acerco al centro`);
+    else out.push(`${pr} muevo hacia la ${side}, como en la original`);
+
+  }
+
+  if (!out.length) {
+    const rev = m.metrics.find((x) => x.label === 'Reverb');
+    return rev && !rev.ok ? 'Tu toma tiene más reverb que la original: bájale la reverb a tus pedales.' : 'Nada que cambiar.';
+  }
+  const s = out.length > 1 ? out.slice(0, -1).join(', ') + ' y ' + out[out.length - 1] : out[0];
+  return s[0].toUpperCase() + s.slice(1) + '.';
+}
+
+function matchPayloads(m, k) {
+  const p = m.plan || {};
+  const list = [];
+  if (p.eq) {
+    const v = { ...p.eq.values };
+    for (const g of ['loGain', 'midGain1', 'midGain2', 'hiGain']) v[g] = Math.round(clamp(p.eq.base[g] + p.eq.delta[g] * k, -12, 12) * 10) / 10;
+    list.push({ op: 'pedal', trackId: m.trackId, type: 'eq', tag: 'match', values: v });
+  }
+  if (p.volume) list.push({ op: 'setTrack', trackId: m.trackId, prop: 'volume', value: Math.round(clamp(p.volume.now + p.volume.delta * k, -60, 12) * 10) / 10 });
+  if (p.reverb) list.push({ op: 'pedal', trackId: m.trackId, type: 'reverb', tag: 'matchverb', values: { room: p.reverb.room, wet: Math.round(clamp(p.reverb.base + p.reverb.delta * k, 0, 1) * 100) / 100 } });
+  if (p.pan) list.push({ op: 'setTrack', trackId: m.trackId, prop: 'pan', value: Math.round(clamp(p.pan.now + p.pan.delta * k, -1, 1) * 100) / 100 });
+  return list;
+}
+
+async function matchApply(id, quiet = false) {
+  const m = (A.result?.report?.match || []).find((x) => x.id === id);
+  if (!m || A.applied.has(id) || A.working.has(id)) return false;
+  const amt = amountOf(m);
+  const payloads = matchPayloads(m, amt / 100);
+  if (!payloads.length) return false;
+  A.working.add(id);
+  render();
+  let res = null;
+  try { res = await send(payloads); } catch (e) { console.error(e); }
+  A.working.delete(id);
+  if (!res || res.error) { toast(res?.error || 'No se pudo igualar', 'error'); render(); return false; }
+  const undoPayload = res.undo ?? null;
+  A.applied.set(id, undoPayload ? Object.assign(undoPayload, { amount: amt }) : { amount: amt });
+  if (res.state) hooks.applyState(res.state);
+  if (!quiet) toast(`Listo: ${m.title} quedó más parecida a la original.`);
+  A.hint = 'Escúchalo y, si te gusta, vuelve a analizar para afinar lo que falte.';
+  render();
+  return true;
+}
+
+async function matchAll() {
+  let n = 0;
+  for (const m of A.result?.report?.match || []) if (m.changes > 0 && !A.applied.has(m.id) && await matchApply(m.id, true)) n++;
+  if (n) toast(n === 1 ? 'Listo: igualé 1 pista.' : `Listo: igualé ${n} pistas.`);
+}
+
 
 async function analyze() {
   if (A.busy) return;

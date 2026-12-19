@@ -51,11 +51,32 @@ namespace
     juce::var makeError (const juce::String& message)  { return makeObject ({ { "error", message } }); }
 
     //==============================================================================
-    // Bands of the spectral balance (Hz). 5-8 kHz belongs to none on purpose.
-    enum Band { low, lowMid, mid, presence, air, numBands };
-    constexpr const char* bandKeys[numBands] = { "low", "lowMid", "mid", "presence", "air" };
-    constexpr double bandFrom[numBands]      = { 0.0,   150.0,    500.0,  2000.0,     8000.0 };
-    constexpr double bandTo[numBands]        = { 150.0, 500.0,    2000.0, 5000.0,     1.0e9 };
+    // Bands of the spectral balance (Hz).
+    enum Band { low, lowMid, mid, presence, brilliance, air, numBands };
+    constexpr const char* bandKeys[numBands] = { "low", "lowMid", "mid", "presence", "brilliance", "air" };
+    constexpr double bandFrom[numBands]      = { 0.0,   150.0,    500.0,  2000.0,     5000.0,       8000.0 };
+    constexpr double bandTo[numBands]        = { 150.0, 500.0,    2000.0, 5000.0,     8000.0,       1.0e9 };
+
+    /** Where a track sits in the stereo field: energy of each channel and what they share. */
+    struct Stereo
+    {
+        double ll = 0.0, rr = 0.0, lr = 0.0;
+
+        /** -1 = all left .. +1 = all right, as a pan knob position (equal-power law). */
+        double pan() const
+        {
+            const auto total = ll + rr;
+            if (total <= 1.0e-9) return 0.0;
+            return std::asin (juce::jlimit (-1.0, 1.0, (rr - ll) / total)) * 2.0 / juce::MathConstants<double>::pi;
+        }
+
+        /** 1 = the same in both channels (mono), near 0 = wide. */
+        double correlation() const
+        {
+            const auto d = std::sqrt (ll * rr);
+            return d > 1.0e-9 ? lr / d : 1.0;
+        }
+    };
 
     /** One 100 ms slice of one track, on the song's timeline. */
     struct Frame
@@ -271,6 +292,8 @@ namespace
     struct TrackData
     {
         juce::String id, name, kind, role;
+        juce::String stem;              // the maqueta part it holds ("voz", "bateria"...), or empty
+        bool bus = false;               // the maqueta when it has parts: rendered with them, not a track of its own
         double volumeDb = 0.0, pan = 0.0;
         double faderGainDb = 0.0;       // what the fader + pan do to a centred signal, per channel
         double unityScale = 1.0;        // power factor from "as heard" to "fader at 0 dB, centred"
@@ -285,6 +308,8 @@ namespace
         Frames frames;
         double recordingPeakDb = silenceDb; // peak of the clips' own files, at unity gain
         juce::File rendered;
+        Stereo stereo;
+        juce::var matchValues;          // { eq, reverb }: the assistant's "match" pedals now (or void)
     };
 
     struct MixData
@@ -300,7 +325,7 @@ namespace
         seconds with the given channel gains. Returns the file's own peak (linear, before gains). */
     float analyseReader (juce::AudioFormatReader& reader, juce::int64 readerStart, juce::int64 numSamples,
                          double timelineStart, float gainL, float gainR, Frames& frames,
-                         const std::atomic<bool>& cancelled)
+                         const std::atomic<bool>& cancelled, Stereo* stereo = nullptr)
     {
         constexpr int chunk = 16384;
         const auto numChannels = (int) std::min (2u, reader.numChannels);
@@ -324,6 +349,17 @@ namespace
             {
                 left[(size_t) i]  = l[i] * gainL;
                 right[(size_t) i] = r[i] * gainR;
+            }
+
+            if (stereo != nullptr)
+            {
+                for (int i = 0; i < n; ++i)
+                {
+                    const double a = left[(size_t) i], b = right[(size_t) i];
+                    stereo->ll += a * a;
+                    stereo->rr += b * b;
+                    stereo->lr += a * b;
+                }
             }
 
             analyser.process (left.data(), right.data(), n);
@@ -356,7 +392,7 @@ namespace
 
             if (count > 0)
                 peak = std::max (peak, analyseReader (*reader, start, count, c.start, t.gainL * gain, t.gainR * gain,
-                                                      t.frames, cancelled));
+                                                      t.frames, cancelled, &t.stereo));
         }
 
         t.source = "clips";
@@ -403,7 +439,8 @@ namespace
             return;
         }
 
-        analyseReader (*reader, 0, reader->lengthInSamples, 0.0, 1.0f, 1.0f, t.frames, cancelled);
+        analyseReader (*reader, 0, reader->lengthInSamples, 0.0, 1.0f, 1.0f, t.frames, cancelled, &t.stereo);
+
         t.source = "render";
         t.rendered = file;
     }
@@ -529,6 +566,7 @@ namespace
         double p10 = silenceDb, p50 = silenceDb, p80 = silenceDb, p90 = silenceDb;
         std::array<double, numBands> bandsDb {};
         std::vector<char> active;   // frames where the track is actually playing something
+        double decay = 0.0;         // how much a loud moment has faded 300 ms later (dB): low = more reverb
     };
 
     Metrics measureFrames (const Frames& frames)
@@ -587,7 +625,26 @@ namespace
         for (size_t b = 0; b < numBands; ++b)
             m.bandsDb[b] = std::max (-60.0, powerToDb (bandEnergy[b] / energy));
 
+        // Reverb, roughly: after each loud peak, how fast the sound dies away. A dry take falls
+        // quickly between notes and words; a wet one keeps ringing.
+        std::vector<double> drops;
+        constexpr size_t later = 3;   // 300 ms
+
+        for (size_t i = 1; i + later < frames.size(); ++i)
+        {
+            const auto e = frames[i].e;
+
+            if (! m.active[i] || powerToDb (e) < m.p80 || e <= frames[i - 1].e || e < frames[i + 1].e)
+                continue;
+
+            drops.push_back (juce::jlimit (0.0, 40.0, powerToDb (e) - powerToDb (std::max (frames[i + later].e, 1.0e-12f))));
+        }
+
+        if (drops.size() >= 5)
+            m.decay = percentile (drops, 0.5);
+
         return m;
+
     }
 
     struct Contribution
@@ -690,6 +747,40 @@ namespace
         if (v.hasProperty ("hiQ"))      eq.setHighQ     (toFloat (v["hiQ"]));
     }
 
+    /** room and wet, 0..1 (the pedal's "Sala" and "Mezcla" knobs). */
+    juce::var readReverb (te::ReverbPlugin& r)
+    {
+        return makeObject ({ { "room", std::round (r.roomSizeParam->getCurrentValue() * 100.0f) / 100.0 },
+                             { "wet",  std::round (r.wetParam->getCurrentValue() * 100.0f) / 100.0 } });
+    }
+
+    void writeReverb (te::ReverbPlugin& r, const juce::var& v)
+    {
+        if (v.hasProperty ("room")) r.roomSizeParam->setParameter (juce::jlimit (0.0f, 1.0f, toFloat (v["room"])), juce::sendNotification);
+        if (v.hasProperty ("wet"))  r.wetParam->setParameter      (juce::jlimit (0.0f, 1.0f, toFloat (v["wet"])),  juce::sendNotification);
+    }
+
+    /** What the "Que suene como la original" pedals hold now: { eq, reverb } (each one or void). */
+    juce::var matchValuesOf (te::AudioTrack& track)
+    {
+        juce::var eqValues, reverbValues;
+
+        for (auto* p : track.pluginList)
+        {
+            const auto tag = p->state[tagProperty].toString();
+
+            if (tag == "match")
+                if (auto* eq = dynamic_cast<te::EqualiserPlugin*> (p))
+                    eqValues = readEq (*eq);
+
+            if (tag == "matchverb")
+                if (auto* r = dynamic_cast<te::ReverbPlugin*> (p))
+                    reverbValues = readReverb (*r);
+        }
+
+        return makeObject ({ { "eq", eqValues }, { "reverb", reverbValues } });
+    }
+
     /** threshold in dB, ratio as "N:1" (100 = limiter, ∞:1), attack/release in ms, output in dB. */
     juce::var readCompressor (te::CompressorPlugin& c)
     {
@@ -777,7 +868,9 @@ namespace
 
     te::Edit* findEdit (Session& session)
     {
-        if (auto* tracks = session.getState()["tracks"].getArray())
+        const auto state = session.getState();   // kept alive: getArray() points inside it
+
+        if (auto* tracks = state["tracks"].getArray())
             for (auto& t : *tracks)
                 if (auto* track = session.findTrack (t["id"].toString()))
                     return &track->edit;
@@ -817,7 +910,100 @@ namespace
 
     juce::var optionalVar (std::optional<double> x)    { return x ? juce::var (round1 (*x)) : juce::var(); }
 
+    /** Which part of the maqueta each of my tracks should sound like. */
+    juce::String partFor (const juce::String& role, const juce::String& name)
+    {
+        if (role == "vocal")  return "voz";
+        if (role == "bass")   return "bajo";
+        if (role == "drums")  return "bateria";
+        if (role == "keys")   return "piano";
+
+        if (role == "guitar")
+        {
+            const auto n = name.toLowerCase();
+
+            for (auto* w : { "lead", "solo", "punteo", "requinto", "arreglo", "riff" })
+                if (n.contains (w))
+                    return "guitarra_lead";
+
+            return "guitarra_ritmica";
+        }
+
+        return {};
+    }
+
+    /** "Que suene como la original": each of my tracks against its part of the separated song.
+        Tone (band shares), level (balance against the rest, as in the record), stereo place and reverb. */
+    juce::var matchOriginal (const std::vector<TrackData>& tracks, const std::vector<Metrics>& metrics)
+    {
+        juce::Array<juce::var> out;
+        std::map<juce::String, size_t> parts;
+
+        for (size_t j = 0; j < tracks.size(); ++j)
+            if (tracks[j].stem.isNotEmpty() && metrics[j].hasSound)
+                parts[tracks[j].stem] = j;
+
+        if (parts.empty())
+            return out;
+
+        for (size_t i = 0; i < tracks.size(); ++i)
+        {
+            auto& t = tracks[i];
+
+            if ((t.kind != "mine" && t.kind != "drums") || ! t.audible || ! metrics[i].hasSound)
+                continue;
+
+            auto key = partFor (t.role, t.name);
+
+            if (key == "guitarra_lead" && ! parts.count (key))      key = "guitarra_ritmica";
+            else if (key == "guitarra_ritmica" && ! parts.count (key)) key = "guitarra_lead";
+
+            const auto found = parts.find (key);
+
+            if (found == parts.end())
+                continue;
+
+            const auto s = found->second;
+            const auto& stem = tracks[s];
+
+            // Level: mine against what sounds with it, the part against the rest of the record.
+            std::vector<Contribution> heard, record;
+
+            for (size_t j = 0; j < tracks.size(); ++j)
+            {
+                if (j == i || j == s || tracks[j].bus || ! metrics[j].hasSound || sameGroup (tracks[j].role, t.role))
+                    continue;
+
+                if (tracks[j].audible)
+                    heard.push_back ({ &tracks[j].frames, 1.0 });
+
+                if (tracks[j].stem.isNotEmpty() && tracks[j].stem != key)
+                    record.push_back ({ &tracks[j].frames, tracks[j].unityScale });
+            }
+
+            const auto balance = balanceOver (t.frames, 1.0, metrics[i].active, heard);
+            const auto refBalance = balanceOver (stem.frames, stem.unityScale, metrics[s].active, record);
+            const auto gap = balance && refBalance ? std::optional<double> (*balance - *refBalance) : std::nullopt;
+
+            out.add (makeObject ({ { "trackId", t.id }, { "name", t.name }, { "role", t.role },
+                                   { "stemId", stem.id }, { "stemName", stem.name }, { "stem", key },
+                                   { "volume", round1 (t.volumeDb) }, { "pan", std::round (t.pan * 100.0) / 100.0 },
+                                   { "mineBands", bandsVar (metrics[i].bandsDb) }, { "stemBands", bandsVar (metrics[s].bandsDb) },
+                                   { "balance", optionalVar (balance) }, { "referenceBalance", optionalVar (refBalance) },
+                                   { "gap", optionalVar (gap) },
+                                   { "minePlace", std::round (t.stereo.pan() * 100.0) / 100.0 },
+                                   { "stemPlace", std::round (stem.stereo.pan() * 100.0) / 100.0 },
+                                   { "mineCorrelation", std::round (t.stereo.correlation() * 100.0) / 100.0 },
+                                   { "stemCorrelation", std::round (stem.stereo.correlation() * 100.0) / 100.0 },
+                                   { "mineDecay", round1 (metrics[i].decay) }, { "stemDecay", round1 (metrics[s].decay) },
+                                   { "current", t.matchValues } }));
+        }
+
+        return out;
+    }
+
     /** The analysis JSON (docs/ASISTENTE.md). Cheap: everything heavy was done on the other threads. */
+
     juce::var buildAnalysis (const juce::String& sessionName, double seconds, double sampleRate,
                              const std::vector<TrackData>& tracks, const MixData& mix)
     {
@@ -846,7 +1032,11 @@ namespace
                                          { "crest", m.hasSound ? round1 (m.peakDb - m.rmsDb) : 0.0 },
                                          { "activeSeconds", round1 (m.activeSeconds) },
                                          { "levels", levelsVar (m) }, { "bands", bandsVar (m.bandsDb) },
-                                         { "recordingPeak", round1 (t.recordingPeakDb) } }));
+                                         { "recordingPeak", round1 (t.recordingPeakDb) },
+                                         { "stem", t.stem }, { "bus", t.bus },
+                                         { "place", round1 (t.stereo.pan() * 100.0) / 100.0 },
+                                         { "correlation", std::round (t.stereo.correlation() * 100.0) / 100.0 },
+                                         { "decay", round1 (m.decay) } }));
         }
 
         // Balances: each of my tracks against what sounds with it, compared with how the original
@@ -863,7 +1053,7 @@ namespace
             std::vector<Contribution> heard;
 
             for (size_t j = 0; j < tracks.size(); ++j)
-                if (j != i && tracks[j].audible && metrics[j].hasSound && ! sameGroup (tracks[j].role, t.role))
+                if (j != i && tracks[j].audible && ! tracks[j].bus && metrics[j].hasSound && ! sameGroup (tracks[j].role, t.role))
                     heard.push_back ({ &tracks[j].frames, 1.0 });
 
             const auto balance = balanceOver (t.frames, 1.0, metrics[i].active, heard);
@@ -874,7 +1064,7 @@ namespace
             std::optional<size_t> ref;
 
             for (size_t j = 0; j < tracks.size(); ++j)
-                if (tracks[j].kind == "original" && tracks[j].role == t.role && metrics[j].hasSound)
+                if (tracks[j].kind == "original" && ! tracks[j].bus && tracks[j].role == t.role && metrics[j].hasSound)
                     if (! ref || metrics[j].lufs > metrics[*ref].lufs)
                         ref = j;
 
@@ -885,7 +1075,7 @@ namespace
                 std::vector<Contribution> band;
 
                 for (size_t j = 0; j < tracks.size(); ++j)
-                    if (j != *ref && tracks[j].kind == "original" && metrics[j].hasSound && ! sameGroup (tracks[j].role, t.role))
+                    if (j != *ref && tracks[j].kind == "original" && ! tracks[j].bus && metrics[j].hasSound && ! sameGroup (tracks[j].role, t.role))
                         band.push_back ({ &tracks[j].frames, tracks[j].unityScale });
 
                 refBalance = balanceOver (tracks[*ref].frames, tracks[*ref].unityScale, metrics[*ref].active, band);
@@ -923,7 +1113,7 @@ namespace
             std::vector<size_t> accomp;
 
             for (size_t j = 0; j < tracks.size(); ++j)
-                if (j != *lead && tracks[j].audible && metrics[j].hasSound && ! isVoice (tracks[j].role))
+                if (j != *lead && tracks[j].audible && ! tracks[j].bus && metrics[j].hasSound && ! isVoice (tracks[j].role))
                     accomp.push_back (j);
 
             double vp = 0.0, ap = 0.0, ve = 0.0, ae = 0.0;
@@ -979,6 +1169,7 @@ namespace
                                      { "originalAudibleId", originalAudibleId } });
         }
 
+        const auto match = matchOriginal (tracks, metrics);
         const auto mixMetrics = measureFrames (mix.frames);
 
         auto mixVar = makeObject ({ { "empty", mix.empty },
@@ -998,6 +1189,7 @@ namespace
                              { "tracks", trackVars },
                              { "balances", balances },
                              { "vocal", vocalVar },
+                             { "match", match },
                              { "mix", mixVar } });
     }
 
@@ -1115,8 +1307,207 @@ namespace
 }
 
 //==============================================================================
+namespace
+{
+    /** dB of the energy share of several bands together. */
+    double shareOf (const juce::var& bands, std::initializer_list<const char*> keys)
+    {
+        double sum = 0.0;
+
+        for (auto* k : keys)
+            sum += std::pow (10.0, (double) bands[k] / 10.0);
+
+        return powerToDb (sum);
+    }
+
+    juce::String placeText (double place, double correlation)
+    {
+        if (correlation < 0.5)
+            return text ("abierta");
+
+        const auto v = juce::roundToInt (place * 100.0);
+        return std::abs (v) < 8 ? juce::String ("centro") : (v < 0 ? "izq " : "der ") + juce::String (std::abs (v));
+    }
+
+    /** The report half of "Que suene como la original": for each of my tracks, the two tone curves,
+        four readings and a plan at 100 % (the panel scales it with "Qué tanto"). */
+    juce::var matchReport (const juce::var& match)
+    {
+        juce::Array<juce::var> out;
+        const auto* list = match.getArray();
+
+        for (int i = 0; list != nullptr && i < list->size(); ++i)
+        {
+            const auto& m = list->getReference (i);
+            const auto mine = m["mineBands"], orig = m["stemBands"];
+            const auto current = m["current"];
+            int changes = 0;
+
+            // Tone: what the part has more (or less) of in each band, with the overall level taken out.
+            double weight = 0.0, mean = 0.0;
+            std::array<double, numBands> diff {}, curveMine {}, curveOrig {};
+
+            for (size_t b = 0; b < numBands; ++b)
+            {
+                const double o = orig[bandKeys[b]], y = mine[bandKeys[b]];
+                const double w = std::pow (10.0, o / 10.0);
+                diff[b] = (o < -40.0 && y < -40.0) ? 0.0 : o - y;
+                weight += w;
+                mean += w * diff[b];
+            }
+
+            mean = weight > 0.0 ? mean / weight : 0.0;
+            double biggest = 0.0;
+
+            for (size_t b = 0; b < numBands; ++b)
+            {
+                const double o = orig[bandKeys[b]], y = mine[bandKeys[b]];
+                diff[b] = (o < -40.0 && y < -40.0) ? 0.0 : juce::jlimit (-9.0, 9.0, diff[b] - mean);
+                biggest = std::max (biggest, std::abs (diff[b]));
+                curveOrig[b] = round1 (o);
+                curveMine[b] = round1 (y + mean);   // same overall level, so only the shape differs
+            }
+
+            juce::var eqPlan;
+
+            if (biggest >= 1.5)
+            {
+                ++changes;
+                const auto base = current["eq"];
+                const bool hasBase = base.isObject();
+                // The pedal's three knobs are Graves (low shelf), Presencia (mid 1) and Brillo (high
+                // shelf), so presence (or the mids) goes on mid 1 and the body on the hidden mid 2.
+                // Keep the band an earlier "Igualar" chose, so its correction adds up.
+                const double baseMid = hasBase ? (double) base["midFreq1"] : 0.0;
+                const bool keepMid = std::abs (baseMid - 3000.0) < 50.0 || std::abs (baseMid - 1000.0) < 50.0;
+                const bool presenceSide = keepMid ? baseMid > 1500.0 : std::abs (diff[presence]) >= std::abs (diff[mid]);
+                auto get = [&] (const char* k, double fallback) { return hasBase ? (double) base[k] : fallback; };
+
+                auto values = makeObject ({ { "loFreq", 120.0 }, { "loQ", 0.7 },
+                                            { "midFreq1", presenceSide ? 3000.0 : 1000.0 }, { "midQ1", 1.0 },
+                                            { "midFreq2", 350.0 }, { "midQ2", 1.0 },
+                                            { "hiFreq", 6500.0 }, { "hiQ", 0.7 } });
+                auto baseGains = makeObject ({ { "loGain", get ("loGain", 0.0) }, { "midGain1", keepMid ? get ("midGain1", 0.0) : 0.0 },
+
+                                               { "midGain2", get ("midGain2", 0.0) }, { "hiGain", get ("hiGain", 0.0) } });
+                auto delta = makeObject ({ { "loGain", round1 (diff[low] * 0.8) },
+                                           { "midGain1", round1 (presenceSide ? diff[presence] : diff[mid]) },
+                                           { "midGain2", round1 (diff[lowMid]) },
+                                           { "hiGain", round1 ((diff[brilliance] + diff[air]) * 0.5) } });
+
+
+                eqPlan = makeObject ({ { "values", values }, { "base", baseGains }, { "delta", delta } });
+            }
+
+            // Level: how far my balance is from the part's balance in the record.
+            juce::var volumePlan;
+            juce::String volumeText = text ("—");
+            bool volumeOk = true;
+
+            if (! m["gap"].isVoid())
+            {
+                const double gap = m["gap"];
+                volumeOk = std::abs (gap) < 1.5;
+                volumeText = volumeOk ? text ("igual") : signedNumber (gap, 0) + " dB";
+
+                if (! volumeOk)
+                {
+                    ++changes;
+                    volumePlan = makeObject ({ { "now", m["volume"] }, { "delta", round1 (juce::jlimit (-12.0, 12.0, -gap)) } });
+                }
+            }
+
+            // Brightness: everything from 2 kHz up.
+            const double bright = shareOf (mine, { "presence", "brilliance", "air" }) - shareOf (orig, { "presence", "brilliance", "air" });
+
+            const bool brightOk = std::abs (bright) < 1.5;
+
+            // Reverb: a take that dies away faster than the part is drier than it.
+            const double mineDecay = m["mineDecay"], stemDecay = m["stemDecay"];
+            juce::var reverbPlan;
+            juce::String reverbText = text ("—");
+            bool reverbOk = true;
+
+            if (mineDecay > 0.0 && stemDecay > 0.0)
+            {
+                const double dry = mineDecay - stemDecay;   // > 0: mine is drier
+                const auto base = current["reverb"];
+                const double baseWet = base.isObject() ? (double) base["wet"] : 0.0;
+                reverbOk = std::abs (dry) < 3.0;
+                reverbText = reverbOk ? text ("igual") : dry > 0.0 ? text ("más seca") : text ("más húmeda");
+
+                if (! reverbOk && (dry > 0.0 || base.isObject()))
+                {
+                    ++changes;
+                    reverbPlan = makeObject ({ { "room", base.isObject() ? (double) base["room"] : 0.45 },
+                                               { "base", baseWet },
+                                               { "delta", std::round (juce::jlimit (-baseWet, 0.3, dry * 0.02) * 100.0) / 100.0 } });
+                }
+            }
+
+            // Place in the stereo field.
+            const double minePlace = m["minePlace"], stemPlace = m["stemPlace"], pan = m["pan"];
+            const double mineCorr = m["mineCorrelation"], stemCorr = m["stemCorrelation"];
+            juce::var panPlan;
+            bool placeOk = true;
+
+            if (stemCorr < 0.5)
+            {
+                // A wide part (two guitars, stereo keys): mine, mono, goes to one side.
+                if (mineCorr >= 0.5 && std::abs (pan) < 0.15)
+                {
+                    placeOk = false;
+                    panPlan = makeObject ({ { "now", pan }, { "delta", m["stem"].toString() == "guitarra_lead" ? 0.3 : -0.3 },
+                                            { "wide", true } });
+                }
+            }
+            else if (std::abs (stemPlace - minePlace) > 0.12)
+            {
+                placeOk = false;
+                panPlan = makeObject ({ { "now", pan }, { "delta", std::round ((stemPlace - minePlace) * 100.0) / 100.0 },
+                                        { "where", placeText (stemPlace, stemCorr) } });
+
+            }
+
+            if (! placeOk)
+                ++changes;
+
+            juce::Array<juce::var> cm, co;
+
+            for (size_t b = 0; b < numBands; ++b)
+            {
+                cm.add (curveMine[b]);
+                co.add (curveOrig[b]);
+            }
+
+            auto metricVar = [] (const juce::String& label, const juce::String& value, bool ok)
+            {
+                return makeObject ({ { "label", label }, { "value", value }, { "ok", ok } });
+            };
+
+            juce::Array<juce::var> metrics;
+            metrics.add (metricVar ("Volumen", volumeText, volumeOk));
+            metrics.add (metricVar ("Brillo", brightOk ? text ("igual") : signedNumber (bright, 0) + " dB", brightOk));
+            metrics.add (metricVar ("Reverb", reverbText, reverbOk));
+            metrics.add (metricVar ("Lugar", placeText (stemPlace, stemCorr), placeOk));
+
+            out.add (makeObject ({ { "id", "match:" + m["trackId"].toString() }, { "trackId", m["trackId"] },
+                                   { "title", m["name"] }, { "role", m["role"] }, { "versus", m["stemName"] }, { "stem", m["stem"] },
+                                   { "curves", makeObject ({ { "mine", cm }, { "original", co } }) },
+                                   { "diff", juce::Array<juce::var> ({ round1 (diff[0]), round1 (diff[1]), round1 (diff[2]),
+                                                                       round1 (diff[3]), round1 (diff[4]), round1 (diff[5]) }) },
+                                   { "metrics", metrics }, { "changes", changes },
+                                   { "plan", makeObject ({ { "eq", eqPlan }, { "volume", volumePlan },
+                                                           { "reverb", reverbPlan }, { "pan", panPlan } }) } }));
+        }
+
+        return out;
+    }
+}
+
 juce::var suggest (const juce::var& analysis)
 {
+
     juce::Array<juce::var> summary, trackCards;
     std::map<juce::String, juce::var> balanceFor;
 
@@ -1138,7 +1529,8 @@ juce::var suggest (const juce::var& analysis)
         const bool mine = kind == "mine", audible = t["audible"];
         const double volume = t["volume"], pan = t["pan"], activeSeconds = t["activeSeconds"];
 
-        if (source == "empty")
+        // The maqueta with parts is only a bus, and a part that is off isn't part of the mix.
+        if (source == "empty" || (bool) t["bus"] || (t["stem"].toString().isNotEmpty() && ! audible))
             continue;
 
         juce::Array<juce::var> sugs;
@@ -1321,11 +1713,16 @@ juce::var suggest (const juce::var& analysis)
         if (headline.isEmpty())
             headline = sugs.isEmpty() ? text ("Suena bien.") : sugs.getReference (0)["title"].toString() + ".";
 
+        // The 7 parts of the maqueta would fill the panel: only the ones with something to do.
+        if (t["stem"].toString().isNotEmpty() && sugs.isEmpty())
+            continue;
+
         juce::Array<juce::var> metrics;
 
         if (activeSeconds > 0.0)
         {
             metrics.add (metric (text ("Volumen percibido"), number (t["lufs"]) + " LUFS"));
+
             metrics.add (metric (text ("Pico"), number (t["peak"]) + " dB"));
             metrics.add (metric (text ("Dinámica"), number (t["crest"], 0) + " dB"));
             metrics.add (metric (text ("Suena"), minutes (activeSeconds)));
@@ -1427,7 +1824,8 @@ juce::var suggest (const juce::var& analysis)
     cards.add (masterCard);
     cards.addArray (trackCards);
 
-    return makeObject ({ { "version", 1 }, { "engine", "reglas" }, { "summary", summary }, { "cards", cards } });
+    return makeObject ({ { "version", 1 }, { "engine", "reglas" }, { "summary", summary }, { "cards", cards },
+                         { "match", matchReport (analysis["match"]) } });
 }
 
 //==============================================================================
@@ -1494,6 +1892,7 @@ void Assistant::analyse (std::function<void (juce::var)> done)
     if (edit == nullptr)
     {
         done (makeError (text ("No hay pistas que analizar.")));
+
         return;
     }
 
@@ -1535,8 +1934,28 @@ void Assistant::analyse (std::function<void (juce::var)> done)
     float unityL = 1.0f, unityR = 1.0f;
     te::getGainsFromVolumeFaderPositionAndPan (te::decibelsToVolumeFaderPosition (0.0f), 0.0f, te::getDefaultPanLaw(), unityL, unityR);
 
+    // The maqueta with its parts: the parts play into it, so it is rendered together with them (one
+    // "bus" for the mix) and each part is read from its own file, through the maqueta's fader.
+    const auto maquetaId = state["maqueta"].toString();
+    double maquetaGain = 1.0;
+    juce::Array<te::Track*> maquetaAndParts;
+
     if (auto* list = state["tracks"].getArray())
     {
+        for (auto& tv : *list)
+        {
+            if (tv["stem"].toString().isNotEmpty())
+                if (auto* part = session.findTrack (tv["id"].toString()))
+                    maquetaAndParts.add (part);
+
+            if (maquetaId.isNotEmpty() && tv["id"].toString() == maquetaId)
+                maquetaGain = juce::Decibels::decibelsToGain ((double) tv["volume"]);
+        }
+
+        if (! maquetaAndParts.isEmpty())
+            if (auto* m = session.findTrack (maquetaId))
+                maquetaAndParts.add (m);
+
         for (auto& tv : *list)
         {
             auto* track = session.findTrack (tv["id"].toString());
@@ -1554,9 +1973,17 @@ void Assistant::analyse (std::function<void (juce::var)> done)
             t.mute    = tv["mute"];
             t.solo    = tv["solo"];
             t.audible = track->shouldBePlayed();
+            t.stem    = tv["stem"].toString();
+            t.bus     = t.id == maquetaId && maquetaAndParts.size() > 1;
 
             te::getGainsFromVolumeFaderPositionAndPan (te::decibelsToVolumeFaderPosition (static_cast<float> (t.volumeDb)),
                                                        static_cast<float> (t.pan), te::getDefaultPanLaw(), t.gainL, t.gainR);
+
+            if (t.stem.isNotEmpty())
+            {
+                t.gainL *= (float) maquetaGain;
+                t.gainR *= (float) maquetaGain;
+            }
             const auto heardPower = (double) t.gainL * t.gainL + (double) t.gainR * t.gainR;
             t.faderGainDb = powerToDb (heardPower / 2.0);
             t.unityScale = heardPower > 1.0e-12 ? ((double) unityL * unityL + (double) unityR * unityR) / heardPower : 0.0;
@@ -1573,9 +2000,11 @@ void Assistant::analyse (std::function<void (juce::var)> done)
                 if (p->state.hasProperty (tagProperty))
                     t.assistantTags.add (p->state[tagProperty].toString());
 
+            t.matchValues = matchValuesOf (*track);
+
             juce::Array<te::Track*> justThis;
             justThis.add (track);
-            t.bit = te::toBitSet (justThis);
+            t.bit = te::toBitSet (t.bus ? maquetaAndParts : justThis);
 
             for (auto* clip : track->getClips())
             {
@@ -1685,10 +2114,11 @@ void Assistant::step()
         r->label = text ("Escuchando ") + quoted (t.name) + " (" + juce::String (++r->tracksListened)
                  + " de " + juce::String (r->tracksToListen) + ")";
 
-        if (t.audible)
+        if (t.audible && t.stem.isEmpty())   // a part alone renders silent: it plays through the maqueta
         {
             startRender ((int) index);
         }
+
         else
         {
             pool.addJob ([weak = std::weak_ptr<Run> (r), index, &formats]
@@ -1941,7 +2371,7 @@ juce::var Assistant::applyOne (const juce::var& a)
 
         const auto type = a["type"].toString();
 
-        if (type != "eq" && type != "compressor")
+        if (type != "eq" && type != "compressor" && type != "reverb")
             return makeError (text ("Ese pedal no lo sé poner."));
 
         juce::var undo;
@@ -1953,14 +2383,17 @@ juce::var Assistant::applyOne (const juce::var& a)
                 undo = pedalPayload (trackId, "eq", tag.toRawUTF8(), readEq (*eq));
             else if (auto* comp = dynamic_cast<te::CompressorPlugin*> (plugin))
                 undo = pedalPayload (trackId, "compressor", tag.toRawUTF8(), readCompressor (*comp));
+            else if (auto* verb = dynamic_cast<te::ReverbPlugin*> (plugin))
+                undo = pedalPayload (trackId, "reverb", tag.toRawUTF8(), readReverb (*verb));
         }
         else
         {
             pedals::add (*track, type);
             plugin = pedalJustAdded (*track);
 
-            const bool rightType = type == "eq" ? dynamic_cast<te::EqualiserPlugin*> (plugin) != nullptr
-                                                : dynamic_cast<te::CompressorPlugin*> (plugin) != nullptr;
+            const bool rightType = type == "eq"         ? dynamic_cast<te::EqualiserPlugin*> (plugin) != nullptr
+                                 : type == "compressor" ? dynamic_cast<te::CompressorPlugin*> (plugin) != nullptr
+                                                        : dynamic_cast<te::ReverbPlugin*> (plugin) != nullptr;
 
             if (plugin == nullptr || ! rightType || plugin->state.hasProperty (tagProperty))
                 return makeError (text ("No pude agregar el pedal a ") + quoted (track->getName()) + ".");
@@ -1973,10 +2406,13 @@ juce::var Assistant::applyOne (const juce::var& a)
             writeEq (*eq, a["values"]);
         else if (auto* comp = dynamic_cast<te::CompressorPlugin*> (plugin))
             writeCompressor (*comp, a["values"]);
+        else if (auto* verb = dynamic_cast<te::ReverbPlugin*> (plugin))
+            writeReverb (*verb, a["values"]);
         else
             return makeError (text ("Ese pedal no es del tipo que esperaba."));
 
-        const auto pedalName = type == "eq" ? juce::String ("EQ") : text ("compresor");
+        const auto pedalName = type == "eq" ? juce::String ("EQ") : type == "reverb" ? text ("reverb") : text ("compresor");
+
 
         return makeObject ({ { "ok", true },
                              { "message", existing != nullptr ? text ("Listo: ajusté el ") + pedalName + text (" de ") + quoted (track->getName()) + "."

@@ -72,3 +72,25 @@ The rules (all thresholds are in `Assistant.cpp`):
 - Tracktion's compressor is not a brickwall limiter, so the true peak is checked by analysing again, which suggests the fine adjustment.
 - The analysis costs one render per audible track plus a sum of the mix. The app doesn't play during it.
 - Undo is per suggestion and lasts only while the panel is open.
+
+## "Que suene como la original" (v2)
+
+The panel has two tabs: **Que suene como la original** (the default) and **Para plataformas** (the v1 report above). Both come from the same `assistantAnalyze` run.
+
+It needs the maqueta separated into parts (see "Maqueta separada con IA" in CONTRATO.md). Each of my tracks with sound is paired with one part by its name: voz → Voz, guitarra → Guitarra rítmica (or Guitarra lead when the name says lead/solo/punteo/requinto/arreglo/riff, falling back to the other guitar part), bajo → Bajo, piano/teclado → Piano, batería → Batería. The virtual drummer's track counts as mine.
+
+**Analysis changes**
+- A sixth band, `brilliance` (5–8 kHz), so the curves have Graves, Cuerpo, Medios, Presencia, Brillo and Aire.
+- The maqueta with parts is a **bus**: it is rendered together with its parts (they play into it), it goes into the mix, and it has no card or balance of its own. A part rendered alone is silent in Tracktion, so each part is read from its own file through its fader and the maqueta's fader. Before this, the parts measured as silence in "Para plataformas".
+- Per track: `stem`, `bus`, `place` (−1..1, as a pan position from the channels' energy), `correlation` (1 = mono, below 0.5 = wide) and `decay` (median dB a loud moment falls in 300 ms; lower = more reverb, a rough estimate).
+- `analysis.match`: `[{ trackId, name, role, stemId, stemName, stem, volume, pan, mineBands, stemBands, balance, referenceBalance, gap, minePlace, stemPlace, mineCorrelation, stemCorrelation, mineDecay, stemDecay, current:{ eq, reverb } }]`. The level `gap` compares my track against what sounds with it with how the part sits against the other parts at 0 dB (the record). `current` holds the values of the pedals an earlier "Igualar" left, so the next one adds to them.
+
+**Report**: `report.match = [{ id:"match:<trackId>", trackId, title, role, versus, stem, curves:{ mine[6], original[6] }, diff[6], metrics:[{ label, value, ok }] (Volumen, Brillo, Reverb, Lugar), changes, plan:{ eq, volume, reverb, pan } }]`, the plan at 100 %:
+- `eq`: `{ values (freqs and Q), base, delta }` for the tagged EQ `match`: low shelf 120 Hz, mid 1 at 3 kHz (or 1 kHz when the mids differ more) on the pedal's "Presencia" knob, mid 2 at 350 Hz (body), high shelf 6.5 kHz. Each gain is `base + delta × amount`, clamped to ±12 dB. Only when some band differs by 1.5 dB or more.
+- `volume`: `{ now, delta }`, when the gap is 1.5 dB or more.
+- `reverb`: `{ room, base, delta }` for the tagged reverb `matchverb`, when my take dies away 3 dB faster than the part (or to lower one it already put in).
+- `pan`: `{ now, delta, where | wide }`, when the part sits elsewhere, or is wide while mine is mono and centred.
+
+The panel scales the plan with **"Qué tanto"** (10–100 %, 70 % by default), sends it to `assistantApply` as an array, and keeps the combined undo. `assistantApply` now also accepts `{ op:"pedal", type:"reverb", tag, values:{ room, wet } }` (0..1).
+
+**Not checked yet**: real songs and real takes. It was tested with a synthetic song: a guitar made 6 dB quieter and darker came out as −5 dB and −12 dB of brightness, and after "Igualar" at 100 % the volume read "igual" and brightness −6 dB; a bass panned left and with reverb was moved back to the centre. The reverb reading barely moved with that song, so its threshold still needs real material.
