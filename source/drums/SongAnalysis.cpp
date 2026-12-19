@@ -214,7 +214,7 @@ juce::var analyseSong (juce::AudioFormatManager& fm, const std::vector<Source>& 
     int done = 0;
     for (auto& s : sources)
     {
-        if (! addSource (fm, s, mix, stop) || (s.drums && ! addSource (fm, s, drums, stop)))
+        if ((s.inMix && ! addSource (fm, s, mix, stop)) || (s.drums && ! addSource (fm, s, drums, stop)))
             if (stop && stop()) return obj ({ { "cancelled", true } });
         if (progress) progress (0.4 * ++done / (double) sources.size());
     }

@@ -6,12 +6,14 @@
 #include "Fx.h"
 #include "drums/Drums.h"
 #include "drums/SongAnalysis.h"
+#include "drums/Separate.h"
 #include "BuildPaths.h"
 
 namespace
 {
     const juce::Identifier kindProperty ("room99Kind");
     const juce::String kindOriginal ("original"), kindMine ("mine"), kindDrums ("drums");
+    const juce::Identifier stemProperty ("room99Stem");
 
     te::MidiClip* drumClipOf (te::AudioTrack& t)
     {
@@ -836,6 +838,7 @@ juce::var Session::trackToVar (te::AudioTrack& t) const
                          { "drums",  drums },
                          { "name",   t.getName() },
                          { "kind",   t.state.getProperty (kindProperty, kindMine).toString() },
+                         { "stem",   t.state.getProperty (stemProperty).toString() },
                          { "volume", vp != nullptr ? (double) vp->getVolumeDb() : 0.0 },
                          { "pan",    vp != nullptr ? (double) vp->getPan() : 0.0 },
                          { "mute",   t.isMuted (false) },
@@ -1484,7 +1487,10 @@ void Session::analyzeSong (std::function<void (juce::var)> done)
 
     for (auto t : te::getAudioTracks (*edit))
     {
-        if (t->state.getProperty (kindProperty).toString() != kindOriginal || t->isMuted (false))
+        // the AI drum stem stays muted (it's already inside the song) but the drummer still hears it
+        const bool stem = t->state.getProperty (stemProperty).toString() == "drums";
+
+        if (t->state.getProperty (kindProperty).toString() != kindOriginal || (t->isMuted (false) && ! stem))
             continue;
 
         for (auto c : t->getClips())
@@ -1492,10 +1498,10 @@ void Session::analyzeSong (std::function<void (juce::var)> done)
             {
                 auto pos = w->getPosition();
                 auto name = (t->getName() + " " + w->getName()).toLowerCase();
-                bool drums = false;
+                bool drums = stem;
                 for (auto& word : drumWords) drums = drums || name.contains (word);
                 sources.push_back ({ w->getOriginalFile(), pos.getOffset().inSeconds() * speed, pos.getLength().inSeconds() * speed,
-                                     pos.getStart().inSeconds() * speed, juce::Decibels::decibelsToGain (w->getGainDB()), drums });
+                                     pos.getStart().inSeconds() * speed, juce::Decibels::decibelsToGain (w->getGainDB()), drums, ! stem });
             }
     }
 
@@ -1524,6 +1530,106 @@ void Session::analyzeSong (std::function<void (juce::var)> done)
                 s->analysing = false;
                 done (result);
             }
+        });
+    });
+}
+
+void Session::separateDrums (std::function<void (juce::var)> done)
+{
+    auto fail = [&] (const juce::String& why) { done (makeObject ({ { "error", why } })); };
+
+    if (separating)
+        return fail (text ("Ya estoy separando la batería."));
+    if (isRecording() || ! canChangeStructure())
+        return fail (text ("Ahorita no se puede: termina de grabar o exportar."));
+    if (! room99::drums::separatorInstalled())
+        return fail (text ("No encuentro la IA que separa la batería (Demucs) en la carpeta herramientas."));
+
+    // the song itself: the longest clip on an original track that isn't already a drum stem
+    te::WaveAudioClip* song = nullptr;
+    const juce::String drumWords[] = { "bater", "drum", "perc" };
+
+    for (auto t : te::getAudioTracks (*edit))
+    {
+        if (t->state.getProperty (kindProperty).toString() != kindOriginal || t->state.hasProperty (stemProperty))
+            continue;
+
+        bool drums = false;
+        for (auto& word : drumWords) drums = drums || t->getName().toLowerCase().contains (word);
+
+        for (auto c : t->getClips())
+            if (auto w = dynamic_cast<te::WaveAudioClip*> (c); w != nullptr && ! drums
+                  && (song == nullptr || w->getPosition().getLength() > song->getPosition().getLength()))
+                song = w;
+    }
+
+    if (song == nullptr)
+        return fail (text ("Primero importa la canción original."));
+
+    auto source = song->getOriginalFile();
+    auto dest = source.getParentDirectory().getNonexistentChildFile (source.getFileNameWithoutExtension() + text (" - batería IA"), ".wav", false);
+    auto songTrack = song->getClipTrack()->itemID;
+    auto songClip = song->itemID;
+    separating = true;
+
+    ioPool.addJob ([=, done = std::move (done), weak = juce::WeakReference<Session> (this)]
+    {
+        auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
+        auto err = room99::drums::separateDrums (source, dest, [job] { return job != nullptr && job->shouldExit(); },
+            [weak] (double p)
+            {
+                juce::MessageManager::callAsync ([weak, p]
+                {
+                    if (auto* s = weak.get())
+                        s->emit ("separateProgress", makeObject ({ { "progress", p } }));
+                });
+            });
+
+        juce::MessageManager::callAsync ([=]
+        {
+            auto* s = weak.get();
+            if (s == nullptr)
+                return;
+
+            s->separating = false;
+            auto clip = dynamic_cast<te::WaveAudioClip*> (te::findClipForID (*s->edit, songClip));
+
+            if (err.isNotEmpty() || ! dest.existsAsFile() || clip == nullptr)
+            {
+                dest.deleteFile();
+                done (makeObject ({ { "error", err.isNotEmpty() ? err : text ("No se pudo separar la batería.") } }));
+                return;
+            }
+
+            // one stem at a time: a new separation replaces the old one
+            for (auto t : te::getAudioTracks (*s->edit))
+                if (t->state.getProperty (stemProperty).toString() == "drums")
+                    s->edit->deleteTrack (t);
+
+            auto after = te::findTrackForID (*s->edit, songTrack);
+            auto t = s->edit->insertNewAudioTrack (te::TrackInsertPoint (nullptr, after), nullptr);
+
+            if (t == nullptr)
+            {
+                done (makeObject ({ { "error", text ("No pude crear la pista de la batería.") } }));
+                return;
+            }
+
+            t->setName (text ("Batería (IA)"));
+            t->state.setProperty (kindProperty, kindOriginal, nullptr);
+            t->state.setProperty (stemProperty, "drums", nullptr);
+            t->setMute (true);
+
+            // the same place in the song as the original clip, then the same "Tono y velocidad"
+            auto pos = clip->getPosition();
+            const double ratio = clip->getSpeedRatio();
+            te::ClipPosition p { { pos.getStart(), pos.getLength() * ratio }, pos.getOffset() * ratio };
+
+            if (auto c = t->insertWaveClip (t->getName(), dest, p, false))
+                s->applyOriginalSettings (*c, clip->getPitchChange(), ratio);
+
+            s->markChanged();
+            done (s->getState());
         });
     });
 }
@@ -1686,6 +1792,12 @@ bool Session::canChangeStructure()
     if (cleaning)
     {
         toast (text ("Espera a que termine de limpiar la voz."));
+        return false;
+    }
+
+    if (separating)
+    {
+        toast (text ("Espera a que la IA termine de separar la batería."));
         return false;
     }
 

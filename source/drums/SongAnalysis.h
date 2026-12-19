@@ -18,6 +18,7 @@ namespace room99::drums
         double offset = 0, length = 0, start = 0;   // in the file's own time
         float gain = 1.0f;
         bool drums = false;
+        bool inMix = true;   // false for a stem pulled out of a song that's already in the mix
     };
 
     juce::var analyseSong (juce::AudioFormatManager&, const std::vector<Source>&, double speed, int beatsPerBar,

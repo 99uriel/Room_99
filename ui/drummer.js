@@ -17,10 +17,21 @@ on('drumProgress', (m) => {
   if (el) el.style.width = Math.round(m.progress * 100) + '%';
 });
 
+let sep = null;    // la IA separando la batería: { progress } (sigue aunque cierres el diálogo)
+on('separateProgress', (m) => {
+  if (!sep) return;
+  sep.progress = m.progress;
+  const el = dlg?.querySelector('.bsong .bpg i');
+  if (el) el.style.width = Math.round(m.progress * 100) + '%';
+});
+
 const metro = () => store.state?.metronome || { bpm: 120, beats: 4 };
 const barSec = () => (60 / metro().bpm) * metro().beats;
 const clipStart = () => trackById(tid)?.clips[0]?.start || 0;
 const hasOriginal = () => (store.state?.tracks || []).some((t) => t.kind === 'original' && t.clips.length);
+// ya hay batería aparte: separada por la IA o importada como pista propia
+const hasDrumStem = () => (store.state?.tracks || []).some((t) => t.kind === 'original' && t.clips.length &&
+  (t.stem === 'drums' || /bater|drum|perc/i.test(t.name)));
 
 export function openDrummer(trackId, { fresh = false, atSec = null } = {}) {
   if (dlg) return;
@@ -75,11 +86,29 @@ const pct = (x) => Math.round(x * 100);
 
 function songHtml() {
   if (!hasOriginal()) return `<div class="bsong"><span>Importa la canción original y el baterista sacará el tempo y las partes él solo.</span></div>`;
+  if (sep) return `<div class="bsong"><span>La IA está separando la batería de la canción… tarda como la mitad de lo que dura.</span><div class="bpg"><i style="width:${Math.round((sep.progress || 0) * 100)}%"></i></div></div>`;
   if (song.state === 'busy') return `<div class="bsong"><span>Escuchando la canción…</span><div class="bpg"><i style="width:${Math.round((song.progress || 0) * 100)}%"></i></div></div>`;
   const msg = song.state === 'done' || song.state === 'error' ? `<span class="${song.state === 'error' ? 'err' : ''}">${esc(song.msg)}</span>` :
     plan.bpm ? `<span>Siguiendo la original: ${plan.bpm} BPM, empieza en ${plan.start.toFixed(1)} s.</span>` :
     '<span>Que el baterista escuche la original para sacar el tempo, dónde empieza y las partes.</span>';
-  return `<div class="bsong">${msg}<button class="btn pri" data-a="song">🎧 ${plan.bpm ? 'Volver a escuchar' : 'Escuchar la original'}</button></div>`;
+  const ai = hasDrumStem() ? '' : `<button class="btn" data-a="sep" title="Saca la batería de la canción para seguirla mejor y poder copiarla">🤖 Separar la batería con IA</button>`;
+  return `<div class="bsong">${msg}${ai}<button class="btn pri" data-a="song">🎧 ${plan.bpm ? 'Volver a escuchar' : 'Escuchar la original'}</button></div>`;
+}
+
+async function separate() {
+  if (sep) return;
+  sep = { progress: 0 };
+  render();
+  const r = await call('separateDrums').catch(() => ({ error: 'No pude separar la batería.' }));
+  sep = null;
+  if (!r || r.error) {
+    toast(r?.error || 'No pude separar la batería.', 'error');
+    if (dlg) { song = { state: 'error', msg: r?.error || 'No pude separar la batería.' }; render(); }
+    return;
+  }
+  hooks.applyState(r);
+  toast('Listo: la batería separada quedó en la pista «Batería (IA)», silenciada');
+  if (dlg) { song = { state: 'idle' }; listenSong(); }
 }
 
 async function listenSong() {
@@ -244,6 +273,7 @@ async function onClick(e) {
   else if (d.a === 'listen') { listen(); return; }
   else if (d.a === 'hand') { const bar = sectionStart(plan, sel); close(); openDrums(tid, clipStart() + bar * barSec() + 0.001); return; }
   else if (d.a === 'song') { listenSong(); return; }
+  else if (d.a === 'sep') { separate(); return; }
   else if (d.a === 'sticks' || d.a === 'brushes') { hooks.applyState(await call('setDrumBrushes', tid, d.a === 'brushes')); change = false; }
   else return;
   // al cambiar el largo, los bloqueos de compases sueltos más allá del final se van

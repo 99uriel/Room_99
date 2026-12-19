@@ -88,6 +88,9 @@ public:
     /** Listens to the originals for the drummer: tempo, first bar, energy per bar, and a copy
         of the drum stem if there is one (see drums/SongAnalysis.h). Emits "drumProgress". */
     void analyzeSong (std::function<void (juce::var)> done);
+    /** AI (Demucs): pulls the drums out of the main original into a muted original track
+        "Batería (IA)" that analyzeSong listens to. Emits "separateProgress". */
+    void separateDrums (std::function<void (juce::var)> done);
     /** The generator's plan (sections, style, locks...), kept as JSON text on the track. */
     juce::var setDrumPlan (const juce::String& trackId, const juce::String& plan);
     /** Sets the clip to totalBars bars, replaces the notes of the listed bars with notes
@@ -133,7 +136,7 @@ private:
     juce::String currentInput;          // Tracktion's device name, e.g. "Input channel 1"
     te::EditItemID armedTrackId;        // the track the user armed, kept across device changes
     bool singMode = false;
-    bool exporting = false, importing = false, cleaning = false, analysing = false, choosingFiles = false, isShutDown = false;
+    bool exporting = false, importing = false, cleaning = false, analysing = false, separating = false, choosingFiles = false, isShutDown = false;
 
     te::LevelMeasurer::Client inputMeterClient, outputMeterClient;
     juce::WeakReference<te::LevelMeasurer> meteredInput, meteredOutput;

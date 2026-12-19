@@ -224,6 +224,7 @@ MainComponent::Browser::Options MainComponent::createBrowserOptions()
             { auto st = argAt (a, 4); done (s.writeDrumBars (argAt (a, 0).toString(), (int) argAt (a, 1), argAt (a, 2), argAt (a, 3),
                                                              st.isDouble() || st.isInt() ? (double) st : -1.0)); })
         .withNativeFunction ("analyzeSong", [&s] (const Args&, Completion done) { s.analyzeSong (std::move (done)); })
+        .withNativeFunction ("separateDrums", [&s] (const Args&, Completion done) { s.separateDrums (std::move (done)); })
         .withNativeFunction ("setDrumBrushes", [&s] (const Args& a, Completion done)
             { done (s.setDrumBrushes (argAt (a, 0).toString(), (bool) argAt (a, 1))); })
         .withNativeFunction ("selectTake", [&s] (const Args& a, Completion done) { done (s.selectTake (argAt (a, 0).toString())); })
