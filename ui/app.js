@@ -19,7 +19,7 @@ import { syncMaster } from './master.js';
 import { openLevelTest } from './level.js';
 
 const el = {};
-for (const id of ['sessName', 'inputChip', 'btnAssist', 'btnExport', 'clkMain', 'clkTenth', 'clkLen', 'mach',
+for (const id of ['sessName', 'inputChip', 'reelOut', 'btnAssist', 'btnExport', 'clkMain', 'clkTenth', 'clkLen', 'mach',
   'status', 'btnStart', 'btnPlay', 'btnRec', 'btnLoop', 'singMode', 'singTg', 'tabTracks', 'tabLyrics', 'rows']) el[id] = document.getElementById(id);
 
 // ── estado ──
@@ -84,7 +84,9 @@ function renderTop() {
   setText(el.sessName, st.session?.name || 'Sesión sin nombre');
   el.sessName.title = st.session?.folder || '';
   el.inputChip.classList.toggle('none', !st.currentInput);
-  el.inputChip.title = `${st.currentInput ? 'Entra: ' + st.currentInput : 'No hay entrada de audio'}${d.name ? ' · ' + d.name : ''}\nToca para cambiarla o hacer la prueba de nivel`;
+  el.inputChip.title = `${st.currentInput ? 'Input: ' + st.currentInput : 'No se detectó ninguna entrada de audio'}${d.name ? ' · ' + d.name : ''}\nToca para cambiarla o hacer la prueba de nivel`;
+  el.reelOut.classList.toggle('none', !d.name);
+  el.reelOut.title = `${d.name ? 'Output: ' + d.name : 'No se detectó ninguna salida de audio'}\nToca para cambiarla`;
   el.singTg.classList.toggle('on', !!st.singMode);
   P.side = null;
 }
@@ -99,14 +101,27 @@ el.inputChip.addEventListener('click', () => {
   const st = store.state;
   if (!st) return;
   const items = [{ head: 'ENTRADA DE AUDIO' }];
-  if (!st.inputs?.length) items.push({ text: 'No hay entradas disponibles.' });
+  if (!st.inputs?.length) items.push({ text: 'No se detectó ninguna entrada de audio. Conecta tu mixer, la MK-300 o el micrófono.' });
   for (const name of st.inputs || []) {
     items.push({ label: name, checked: name === st.currentInput, onClick: () => call('setInput', name).then(applyState) });
   }
-  const ms = st.device?.latencyMs;
-  items.push({ sep: true }, { text: deviceText(st.device) }, { label: 'Prueba de nivel…', onClick: openLevelTest },
-    { label: 'Ajustes de audio…', sub: ms != null && isFinite(ms) ? `latencia ${(+ms).toFixed(1)} ms` : '', onClick: () => call('audioSettings') });
+  items.push({ sep: true }, { text: deviceText(st.device) }, { label: 'Prueba de nivel…', onClick: openLevelTest }, audioItem());
   openMenu(el.inputChip, items);
+});
+const audioItem = () => {
+  const ms = store.state.device?.latencyMs;
+  return { label: 'Ajustes de audio…', sub: ms != null && isFinite(ms) ? `latencia ${(+ms).toFixed(1)} ms` : '', onClick: () => call('audioSettings') };
+};
+el.reelOut.addEventListener('click', async () => {
+  if (menuIsFor(el.reelOut)) { closeMenu(); return; }
+  if (!store.state) return;
+  const { outputs, current } = await call('getOutputs');
+  const items = [{ head: 'SALIDA DE AUDIO' }];
+  if (!outputs.length) items.push({ text: 'No se detectó ninguna salida de audio. Conecta unos audífonos, bocinas o tu mixer.' });
+  for (const name of outputs) {
+    items.push({ label: name, checked: name === current, onClick: () => call('setOutput', name).then(applyState) });
+  }
+  openMenu(el.reelOut, [...items, { sep: true }, audioItem()], { align: 'right' });
 });
 document.getElementById('toolDrums').addEventListener('click', TL.openOrAddDrums);
 el.btnAssist.addEventListener('click', toggleAssistant);

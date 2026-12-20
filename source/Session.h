@@ -51,6 +51,8 @@ public:
     juce::var addTrack (const juce::String& name);
     juce::var removeTrack (const juce::String& trackId);
     juce::var setInput (const juce::String& inputName);
+    juce::var getOutputs() const;
+    juce::var setOutput (const juce::String& outputName);
     juce::var setSingMode (bool);
 
     /** Projects are folders in sesiones/ holding sesion.tracktionedit, newest first:

@@ -8,6 +8,7 @@
 #include "drums/SongAnalysis.h"
 #include "drums/Separate.h"
 #include "BuildPaths.h"
+#include "Decode.h"
 
 namespace
 {
@@ -1090,6 +1091,43 @@ juce::var Session::removeTrack (const juce::String& trackId)
     return getState();
 }
 
+/** Asked each time the Output menu opens, so it always matches what is plugged in. */
+juce::var Session::getOutputs() const
+{
+    auto& adm = engine.getDeviceManager().deviceManager;
+    juce::Array<juce::var> names;
+
+    if (auto* type = adm.getCurrentDeviceTypeObject())
+        for (auto& name : type->getDeviceNames (false))
+            names.add (name);
+
+    const bool open = adm.getCurrentAudioDevice() != nullptr;
+    return makeObject ({ { "outputs", names }, { "current", open ? adm.getAudioDeviceSetup().outputDeviceName : juce::String() } });
+}
+
+juce::var Session::setOutput (const juce::String& outputName)
+{
+    if (isRecording())
+    {
+        toast (text ("Termina de grabar antes de cambiar la salida."));
+        return getState();
+    }
+
+    auto& adm = engine.getDeviceManager().deviceManager;
+    auto setup = adm.getAudioDeviceSetup();
+
+    if (setup.outputDeviceName != outputName || adm.getCurrentAudioDevice() == nullptr)
+    {
+        setup.outputDeviceName = outputName;
+        setup.useDefaultOutputChannels = true;
+
+        if (auto error = adm.setAudioDeviceSetup (setup, true); error.isNotEmpty())
+            toast (text ("No pude usar esa salida: ") + error, true);
+    }
+
+    return getState();
+}
+
 juce::var Session::setInput (const juce::String& inputName)
 {
     if (isRecording())
@@ -1896,7 +1934,8 @@ void Session::importOriginals (std::function<void (juce::var)> done)
     choosingFiles = true;
     chooser = std::make_unique<juce::FileChooser> (text ("Elige las pistas de la canción original"),
                                                    juce::File::getSpecialLocation (juce::File::userMusicDirectory),
-                                                   engine.getAudioFileFormatManager().readFormatManager.getWildcardForAllFormats());
+                                                   engine.getAudioFileFormatManager().readFormatManager.getWildcardForAllFormats()
+                                                       + ";*.m4a;*.mp4;*.aac");
 
     auto flags = juce::FileBrowserComponent::openMode
                | juce::FileBrowserComponent::canSelectFiles
@@ -1925,8 +1964,21 @@ void Session::importOriginals (std::function<void (juce::var)> done)
 
             for (auto& source : files)
             {
-                auto dest = folder.getNonexistentChildFile (source.getFileNameWithoutExtension(), source.getFileExtension(), false);
-                copies.add (source.copyFileTo (dest) ? dest : source);
+                const bool decode = room99::needsDecoding (source);
+                auto dest = folder.getNonexistentChildFile (source.getFileNameWithoutExtension(),
+                                                            decode ? juce::String (".wav") : source.getFileExtension(), false);
+
+                // If it can't be decoded, dest doesn't exist and addOriginal says so.
+                if (decode)
+                {
+                    auto error = room99::decodeToWav (source, dest);
+                    juce::Logger::writeToLog ("Import: decoded " + source.getFileName() + (error.isEmpty() ? " to WAV" : ": " + error));
+                    copies.add (dest);
+                }
+                else
+                {
+                    copies.add (source.copyFileTo (dest) ? dest : source);
+                }
             }
 
             juce::MessageManager::callAsync ([files, copies, done, weak]

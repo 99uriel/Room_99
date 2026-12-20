@@ -29,9 +29,11 @@ una simulación en memoria con el mismo contrato, para probar la interfaz sin el
 | `setTrack` | `trackId`, `prop`, `value` | `Track` (con `"arm"` el motor además manda `"state"`, porque armar una pista desarma las demás) |
 | `addTrack` | `name` | `State` |
 | `removeTrack` | `trackId` | `State` |
-| `importOriginals` | — (abre el selector de archivos) | `State` |
+| `importOriginals` | — (abre el selector de archivos; lo que no sea WAV, AIFF, FLAC, Ogg o MP3 **por dentro** se convierte a WAV, `source/Decode.*`) | `State` |
 | `getPeaks` | `clipId`, `points` | `number[]` (0..1, uno por punto) |
 | `setInput` | `inputName` | `State` |
+| `getOutputs` | — (se pide al abrir el menú Output) | `{ outputs: string[], current: string }`, vacíos si no hay ninguna |
+| `setOutput` | `outputName` | `State` |
 | `setSingMode` | `bool` | `State` |
 | `audioSettings` | — (abre la ventana nativa de audio) | `null` |
 | `getPedals` | `trackId` | `Pedal[]` |

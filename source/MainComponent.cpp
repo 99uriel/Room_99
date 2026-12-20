@@ -173,6 +173,8 @@ MainComponent::Browser::Options MainComponent::createBrowserOptions()
             s.getPeaks (argAt (a, 0).toString(), (int) argAt (a, 1), std::move (done));
         })
         .withNativeFunction ("setInput", [&s] (const Args& a, Completion done) { done (s.setInput (argAt (a, 0).toString())); })
+        .withNativeFunction ("getOutputs", [&s] (const Args&, Completion done) { done (s.getOutputs()); })
+        .withNativeFunction ("setOutput", [&s] (const Args& a, Completion done) { done (s.setOutput (argAt (a, 0).toString())); })
         .withNativeFunction ("listProjects", [&s] (const Args&, Completion done) { done (s.listProjects()); })
         .withNativeFunction ("openProject", [&s, assistant, busyError] (const Args& a, Completion done)
             { done (assistant->isBusy() ? busyError() : s.openProject (argAt (a, 0).toString())); })

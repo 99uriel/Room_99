@@ -113,7 +113,7 @@ export function createMock(emit) {
     metronome: { mode: 'rec', bpm: 92, beats: 4, countIn: 1 },
     original: { pitch: 0, speed: 1 },
     master: { on: false, preset: 'natural', bass: 0, mid: 0, treble: 0, glue: 0.2, width: 1, target: -14, gain: 0, calibrated: false },
-    device: { name: 'Mixer USB', type: 'ASIO', sampleRate: 48000, bufferSize: 128, latencyMs: 9.8 },
+    device: { name: demo.has('sinaudio') ? '' : 'Mixer USB', type: 'ASIO', sampleRate: 48000, bufferSize: 128, latencyMs: 9.8 },
   };
   const available = AVAILABLE.slice();
 
@@ -291,6 +291,8 @@ export function createMock(emit) {
     },
     getPeaks: peaks,
     setInput(name) { if (st.inputs.includes(name)) st.currentInput = name; return st; },
+    getOutputs: () => (demo.has('sinaudio') ? { outputs: [], current: '' } : { outputs: ['Mixer USB', 'Altavoces (Realtek High Definition Audio)'], current: st.device.name }),
+    setOutput(name) { st.device.name = name; return st; },
     setSingMode(b) { st.singMode = !!b; return st; },
     audioSettings() { toast('En la app aquí se abre la ventana de ajustes de audio.'); return null; },
     getPedals: (tid) => chain(tid),

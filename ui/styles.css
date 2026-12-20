@@ -87,7 +87,7 @@ svg{display:block}
 .ring .h.on{stroke:#e0442a}
 .reel em{position:absolute;left:8px;bottom:0;font:400 13.5px var(--cooper);color:#d3bd98}
 #inputChip:hover em{color:#ffb45e}
-#inputChip.none em{color:#f0745a}
+#inputChip.none em,#reelOut.none em{color:#f0745a}
 
 .win{position:absolute;left:199px;top:8px;width:300px;height:38px;border-radius:10px;background:var(--night);box-shadow:inset 0 3px 8px #000,0 1px 0 rgba(255,255,255,.1);
   display:flex;align-items:center;justify-content:space-between;padding:0 14px;contain:strict}
