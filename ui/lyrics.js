@@ -3,7 +3,8 @@
 // Entrada: initLyrics({ button, shortcut }). Ver docs/LETRA.md.
 
 import { call, on } from './bridge.js';
-import { toast } from './kit.js';
+import { store, hooks } from './store.js';
+import { toast, fmtTime } from './kit.js';
 
 // ───────────────────────── acordes ─────────────────────────
 const LET = 'CDEFGAB';
@@ -101,15 +102,21 @@ const HEAD_RE = /^\s*(intro|verso|estrofa|pre-?coro|coro|estribillo|puente|inter
 const BRACKET_LINE = /^\s*\[([^\]]+)\]\s*$/;
 const isHeader = (raw) => { const h = BRACKET_LINE.exec(raw); return h ? !isChord(h[1].trim()) : HEAD_RE.test(raw); };
 
+// Marca de tiempo al inicio del renglón, como en las letras sincronizadas (LRC): [01:23.45]Hoy vuelvo a casa
+const TIME_RE = /^\s*\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]/;
+const fmtMark = (t) => { const c = Math.max(0, Math.round(t * 100)); return `[${String(Math.floor(c / 6000)).padStart(2, '0')}:${((c % 6000) / 100).toFixed(2).padStart(5, '0')}]`; };
+
 export function splitLine(raw) {
+  const tm = TIME_RE.exec(raw), time = tm ? tm[1] * 60 + +tm[2].replace(':', '.') : null;
+  if (tm) raw = raw.slice(tm[0].length);
   const chords = [], re = /\[([^\]]*)\]/g;
   let text = '', i = 0, m;
   while ((m = re.exec(raw))) { text += raw.slice(i, m.index); chords.push({ at: text.length, name: m[1].trim() }); i = re.lastIndex; }
-  return { text: text + raw.slice(i), chords };
+  return { text: text + raw.slice(i), chords, time };
 }
-export function joinLine(text, chords) {
+export function joinLine(text, chords, time = null) {
   const cs = chords.map((c, k) => ({ ...c, k })).sort((a, b) => a.at - b.at || a.k - b.k);
-  let s = '', i = 0;
+  let s = time == null ? '' : fmtMark(time), i = 0;
   for (const c of cs) { s += text.slice(i, c.at) + '[' + c.name + ']'; i = Math.max(i, c.at); }
   return s + text.slice(i);
 }
@@ -133,10 +140,10 @@ export function parseSong(text) {
       return;
     }
     if (/^\s*#/.test(raw)) return;
-    if (!raw.trim()) { items.push({ t: 'gap', ln }); return; }
+    if (!raw.replace(TIME_RE, '').trim()) { items.push({ t: 'gap', ln }); return; }
     if (isHeader(raw)) { items.push({ t: 'head', ln, text: (BRACKET_LINE.exec(raw)?.[1] ?? raw).trim().replace(/:$/, '') }); return; }
-    const { text: tx, chords } = splitLine(raw);
-    items.push({ t: 'lyr', ln, text: tx, chords, sec, only: chords.length > 0 && /^[\s|/.\-x×\d()%:]*$/i.test(tx) });
+    const { text: tx, chords, time } = splitLine(raw);
+    items.push({ t: 'lyr', ln, text: tx, chords, time, sec, only: chords.length > 0 && /^[\s|/.\-x×\d()%:]*$/i.test(tx) });
   });
   return { meta, items };
 }
@@ -267,12 +274,14 @@ const MINUS = '−';
 const WIDE = 590;
 let ui = { open: false, es: false, auto: false, speed: 3, face: 'sheet' };
 try { Object.assign(ui, JSON.parse(localStorage.getItem(LS_UI) || '{}')); } catch (_) { /* nada */ }
-if (!ui.v) Object.assign(ui, { v: 2, w: WIDE, fs: 22, chords: true, tune: false });   // medidas del cuaderno (antes era un panel)
+if (!ui.v) Object.assign(ui, { v: 2, w: WIDE, fs: 22, chords: true, tune: false });
+if (ui.follow === undefined) ui.follow = true;   // medidas del cuaderno (antes era un panel)
 const saveUi = () => { try { localStorage.setItem(LS_UI, JSON.stringify(ui)); } catch (_) { /* nada */ } };
 
 const S = {
   text: '', song: parseSong(''), items: new Map(), mode: 'ver', pend: 0,
   local: false, dirty: false, saveT: 0, undo: [], snap: null, sug: null, sugKey: null, playing: false, recording: false, shut: false,
+  pos: 0, at: 0, tl: [], rate: 0.08, cur: -1, mk: -1, one: false, hold: 0, sure: false,   // marcador: ver "el marcador"
 };
 let P = null, pop = null;
 
@@ -294,6 +303,10 @@ const TEMPLATE = `
     <button type="button" data-a="undo">Deshacer</button>
     <button type="button" class="on" data-mode="ver">Listo</button>
   </div>
+  <div class="lyr-tm">
+    <button type="button" data-a="mkclear">Borrar marcas</button>
+    <button type="button" class="on" data-mode="ver">Listo</button>
+  </div>
   <button type="button" class="lyr-x" data-a="close" title="Cerrar el cuaderno (Y)">×</button>
 </header>
 <div class="lyr-tools lyr-tune">
@@ -305,6 +318,10 @@ const TEMPLATE = `
   <span class="lg"><small>Qué tan rápido baja</small><button type="button" data-a="sp-">${MINUS}</button><span class="lv" data-v="speed">3</span><button type="button" data-a="sp+">+</button></span>
 </div>
 <div class="lyr-tools lyr-face"><span class="lg"><button type="button" data-face="sheet">Sobre la letra</button><button type="button" data-face="text">Texto</button></span></div>
+<div class="lyr-tools lyr-markbar">
+  <button type="button" class="on" data-a="mktap" data-v="mkbtn">Marcar</button><span data-v="mktxt"></span>
+  <button type="button" data-a="mkback" title="Vuelve al renglón anterior (Retroceso)">Atrás</button>
+</div>
 <div class="lyr-pend" hidden><span data-v="pend"></span><button type="button" class="pri" data-a="trsave">Guardar en la letra</button><button type="button" data-a="trcancel">Volver</button></div>
 <div class="lyr-body">
   <div class="lyr-sheet"></div>
@@ -313,6 +330,7 @@ const TEMPLATE = `
 </div>
 <div class="lyr-dock"></div>
 <div class="lyr-hint"></div>
+<div class="lyr-foot" hidden><span data-v="foot"></span><button type="button" data-a="mark" data-v="footbtn"></button></div>
 </div>`;
 
 /**
@@ -338,6 +356,9 @@ export function initLyrics({ button, shortcut = 't' } = {}) {
   P.sheet.addEventListener('pointermove', onSheetHover);
   P.sheet.addEventListener('pointerleave', () => { if (!pop) hideMark(); });
   P.sheet.addEventListener('scroll', () => { if (pop) closePop(); }, { passive: true });
+  P.sheet.addEventListener('click', onSheetClick);
+  new ResizeObserver(() => { S.cur = -2; follow(); }).observe(P.sheet);   // otro ancho: medir de nuevo el renglón resaltado
+  P.sheet.addEventListener('wheel', () => { S.hold = performance.now() + 4000; }, { passive: true });   // si la mueves tú, espera antes de seguir
   P.ta.addEventListener('input', () => { S.text = P.ta.value; S.dirty = true; scheduleSave(); });
   P.ta.addEventListener('paste', onPaste);
   P.dock.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });   // el cursor se queda en el texto
@@ -359,12 +380,17 @@ export function initLyrics({ button, shortcut = 't' } = {}) {
     if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || !key) return;
     if (e.key.toLowerCase() === key) { e.preventDefault(); openLyrics(); }
   });
+  addEventListener('keydown', onMarkKey, true);   // antes que los atajos de app.js: al marcar, Espacio marca
   addEventListener('pagehide', flush);
   on('tick', (t) => {
     const p = !!(t && t.playing), r = !!(t && t.recording);
-    if (p !== S.playing) { S.playing = p; autoLoop(); }
+    S.pos = Math.max(0, +(t && t.position) || 0);
+    S.at = performance.now();
+    if (p !== S.playing) { S.playing = p; autoLoop(); paintMark(); }
+    follow();
     if (r === S.recording) return;
     S.recording = r;
+    paintMark();
     if (r && !ui.open && !S.shut && S.text.trim()) openLyrics(true);   // al grabar se abre solo, salvo que ya lo hayas cerrado tú
   });
   on('lyrics', (m) => { if (m && typeof m.text === 'string') { S.local = false; useText(m.text); } });   // el motor abrió otra sesión
@@ -386,7 +412,9 @@ export function openLyrics(v = !ui.open) {
   saveUi();
   document.body.classList.toggle('nb', ui.open);
   if (P.btn) { P.btn.classList.toggle('on', ui.open); P.btn.setAttribute('aria-pressed', String(ui.open)); }
-  if (!ui.open) { closePop(); flush(); }
+  if (!ui.open) { closePop(); flush(); if (S.mode === 'mark') setMode('ver'); }
+  S.cur = -2;
+  follow();
   autoLoop();
 }
 
@@ -459,7 +487,9 @@ function undo() {
 function setMode(m) {
   if (m === S.mode) return;
   if (S.mode === 'edit' && ui.face === 'text') leaveText();
+  if (S.mode === 'mark') leaveText();   // toda la pasada de marcas se deshace de un jalón
   S.mode = m;
+  if (m === 'mark') { S.snap = S.text; startMarks(); }
   closePop();
   if (m === 'edit' && !S.text.trim()) { ui.face = 'text'; saveUi(); }
   if (m === 'edit' && ui.face === 'text') enterText();
@@ -492,6 +522,8 @@ function onToolClick(e) {
     case 'fs-': case 'fs+':
       ui.fs = clamp(ui.fs + (b.dataset.a === 'fs+' ? 2 : -2), 16, 48);
       setSize();
+      S.cur = -2;
+      follow();
       saveUi();
       break;
     case 'tr-': case 'tr+': S.pend = clamp(S.pend + (b.dataset.a === 'tr+' ? 1 : -1), -11, 11); render(); break;
@@ -511,8 +543,17 @@ function onToolClick(e) {
     case 'es': ui.es = !ui.es; saveUi(); render(); break;
     case 'chords': ui.chords = !ui.chords; saveUi(); paintChrome(); break;
     case 'tune': ui.tune = !ui.tune; saveUi(); paintChrome(); break;
-    case 'auto': ui.auto = !ui.auto; saveUi(); paintChrome(); autoLoop(); break;
+    case 'auto': if (S.tl.length) ui.follow = !ui.follow; else ui.auto = !ui.auto; S.hold = 0; S.cur = -2; saveUi(); follow(); paintChrome(); autoLoop(); break;
     case 'sp-': case 'sp+': ui.speed = clamp(ui.speed + (b.dataset.a === 'sp+' ? 1 : -1), 1, 10); saveUi(); paintChrome(); break;
+    case 'mark': setMode('mark'); break;
+    case 'mktap': markTap(); break;
+    case 'mkback': markBack(); break;
+    case 'mkclear':
+      if (!S.sure) { S.sure = true; b.textContent = '¿Borrar todas?'; break; }
+      setText(S.text.split('\n').map((l) => l.replace(TIME_RE, '')).join('\n'), false);
+      startMarks();
+      render();
+      break;
     case 'paste': pasteFromWeb(); break;
     case 'undo': undo(); break;
     default:
@@ -526,7 +567,7 @@ function songKey() {
 }
 // En Ver: transporte pendiente menos la cejilla. En Editar: los acordes tal como están guardados.
 function shower() {
-  const n = S.mode === 'ver' ? S.pend - (S.song.meta.capo || 0) : 0;
+  const n = S.mode !== 'edit' ? S.pend - (S.song.meta.capo || 0) : 0;
   const k = shiftKey(songKey(), n);
   return (c) => {
     if (c[0] === '*') return c.slice(1);
@@ -546,17 +587,21 @@ function paintChrome() {
   const R = P.root, m = S.song.meta, k = songKey(), capo = m.capo || 0;
   R.classList.toggle('m-ver', S.mode === 'ver');
   R.classList.toggle('m-edit', S.mode === 'edit');
+  R.classList.toggle('m-mark', S.mode === 'mark');
   R.classList.toggle('f-text', ui.face === 'text');
   R.classList.toggle('noch', !ui.chords);
   R.classList.toggle('tune', ui.tune);
-  R.classList.toggle('auto', ui.auto);
+  R.classList.toggle('auto', ui.auto && !S.tl.length);   // con marcas no hace falta la velocidad
+  R.classList.toggle('timed', S.tl.length > 0);
   const set = (v, t) => { const el = R.querySelector(`[data-v="${v}"]`); if (el) el.textContent = t; };
   set('key', k ? shown(keyName(shiftKey(k, S.pend))) : '–');
   set('capo', 'Capo ' + capo);
   set('capon', String(capo));
   set('speed', String(ui.speed));
   for (const b of R.querySelectorAll('[data-face]')) b.classList.toggle('on', b.dataset.face === ui.face);
-  for (const k of ['es', 'auto', 'chords', 'tune']) R.querySelector(`[data-a="${k}"]`).classList.toggle('on', ui[k]);
+  for (const k of ['es', 'chords', 'tune']) R.querySelector(`[data-a="${k}"]`).classList.toggle('on', ui[k]);
+  R.querySelector('[data-a="auto"]').classList.toggle('on', S.tl.length ? ui.follow : ui.auto);
+  paintMark();
   R.querySelector('[data-a="undo"]').disabled = !S.undo.length;
   const pend = R.querySelector('.lyr-pend');
   pend.hidden = !S.pend;
@@ -565,11 +610,11 @@ function paintChrome() {
     set('pend', k ? `Vista ${sg}: ${shown(keyName(k))} → ${shown(keyName(shiftKey(k, S.pend)))}` : `Vista ${sg} semitonos`);
   }
   const hint = R.querySelector('.lyr-hint');
-  if (S.mode === 'ver') {
-    hint.textContent = capo && k ? `Capo ${capo}: tocas como ${shown(keyName(shiftKey(k, S.pend - capo)))} y suena en ${shown(keyName(shiftKey(k, S.pend)))}.` : '';
+  if (S.mode !== 'edit') {
+    hint.textContent = S.mode === 'ver' && capo && k ? `Capo ${capo}: tocas como ${shown(keyName(shiftKey(k, S.pend - capo)))} y suena en ${shown(keyName(shiftKey(k, S.pend)))}.` : '';
   } else {
     hint.textContent = ui.face === 'text'
-      ? 'El acorde va entre corchetes justo antes de la sílaba: [Am]Hoy. Ctrl+V acomoda solos los acordes copiados de internet.'
+      ? 'El acorde va entre corchetes justo antes de la sílaba: [Am]Hoy. Ctrl+V acomoda solos los acordes copiados de internet.' + (S.tl.length ? ' Los [00:12.50] son tus marcas de tiempo.' : '')
       : 'Toca una letra para ponerle acorde. Toca un acorde para cambiarlo o quitarlo; arrástralo para moverlo.';
   }
 }
@@ -578,6 +623,7 @@ function render() {
   if (!P) return;
   S.song = parseSong(S.text);
   S.items = new Map(S.song.items.filter((i) => i.t === 'lyr').map((i) => [i.ln, i]));
+  readMarks();
   paintChrome();
   hideMark();
   if (S.mode === 'edit' && ui.face === 'text') { renderDock(); return; }
@@ -588,9 +634,11 @@ function render() {
     gap = false;
     if (it.t === 'head') h += `<div class="lh${it.sec === 'ch' ? ' ch' : ''}"><span>${esc(it.text)}</span></div>`;
     else if (it.t === 'note') h += `<div class="lnote">${esc(it.text)}</div>`;
-    else h += `<div class="ll${it.only ? ' co' : it.chords.length ? ' hc' : ''}${it.sec === 'ch' ? ' ch' : ''}" data-ln="${it.ln}">${it.only ? onlyHtml(it, show) : lineHtml(it, show)}</div>`;
+    else h += `<div class="ll${it.only ? ' co' : it.chords.length ? ' hc' : ''}${it.sec === 'ch' ? ' ch' : ''}${it.time != null ? ' tm' : ''}" data-ln="${it.ln}"${it.time != null ? ` data-t="${fmtTime(fromSong(it.time))}"` : ''}>${it.only ? onlyHtml(it, show) : lineHtml(it, show)}</div>`;
   }
   P.sheet.innerHTML = h || `<div class="lyr-empty"><b>Todavía no hay letra</b><span>Toca <em>Editar</em> para escribirla, o cópiala de una página de acordes y pégala.</span></div>`;
+  S.cur = -2;
+  follow();
 }
 
 // Una línea: cada palabra en un bloque que no se parte; cada acorde en una pieza (acorde arriba, sílaba abajo).
@@ -794,17 +842,17 @@ function dragChord(e, ln, k, lc) {
 function editLine(ln, fn) {
   const lines = S.text.split('\n'), l = splitLine(lines[ln] ?? '');
   fn(l.chords);
-  lines[ln] = joinLine(l.text, l.chords);
+  lines[ln] = joinLine(l.text, l.chords, l.time);
   setText(lines.join('\n'));
 }
 function moveChord(ln, k, ln2, at) {
   const lines = S.text.split('\n');
   const a = splitLine(lines[ln]);
   const [c] = a.chords.splice(k, 1);
-  lines[ln] = joinLine(a.text, a.chords);
+  lines[ln] = joinLine(a.text, a.chords, a.time);
   const b = splitLine(lines[ln2]);
   b.chords.push({ at, name: c.name });
-  lines[ln2] = joinLine(b.text, b.chords);
+  lines[ln2] = joinLine(b.text, b.chords, b.time);
   setText(lines.join('\n'));
 }
 
@@ -882,7 +930,7 @@ function onGripDown(e) {
 // ── desplazamiento automático: solo en Ver, con Auto encendido y la canción sonando ──
 let raf = 0;
 function autoLoop() {
-  const run = P && ui.open && ui.auto && S.mode === 'ver' && S.playing;
+  const run = P && ui.open && ui.auto && !S.tl.length && S.mode === 'ver' && S.playing;
   if (!run) { cancelAnimationFrame(raf); raf = 0; return; }
   if (raf) return;
   let last = performance.now(), sy = P.sheet.scrollTop, seen = sy;
@@ -896,4 +944,139 @@ function autoLoop() {
     seen = el.scrollTop;
   };
   raf = requestAnimationFrame(step);
+}
+
+// ── el marcador: cada renglón cantado guarda el segundo en que empieza y la hoja sigue a la canción ──
+const LEAD = 0.3;          // se resalta un poco antes, para alcanzar a leer
+const RUNUP = 4;           // al corregir, la canción arranca estos segundos antes
+// Las marcas se guardan a velocidad normal; si la maqueta va más lenta, se estiran igual que ella.
+const speed = () => +store.state?.original?.speed || 1;
+const origin = () => store.state?.tracks.find((t) => t.kind === 'original' && t.clips.length)?.clips[0].start || 0;
+const toSong = (p) => origin() + (p - origin()) * speed();
+const fromSong = (t) => origin() + (t - origin()) / speed();
+const nowPos = () => S.pos + (S.playing ? Math.min(0.2, (performance.now() - S.at) / 1000) : 0);
+const sung = () => S.song.items.filter((it) => it.t === 'lyr' && !it.only && it.text.trim());   // los de puros acordes no se marcan
+const lineEl = (ln) => P.sheet.querySelector(`.ll[data-ln="${ln}"]`);
+
+function readMarks() {
+  S.tl = sung().filter((it) => it.time != null).map((it) => ({ ln: it.ln, t: it.time, n: it.text.length })).sort((a, b) => a.t - b.t);
+  // cuánto tarda una letra en esta canción (mediana): así el avance no se estira durante un solo
+  const per = S.tl.slice(1).map((x, i) => (x.t - S.tl[i].t) / Math.max(4, S.tl[i].n)).sort((a, b) => a - b);
+  S.rate = per.length ? per[per.length >> 1] : 0.08;
+}
+function seekTo(t) { if (!S.recording) hooks.seek(Math.max(0, t)); }
+
+// En cada tick: qué renglón toca y cuánto va cantado.
+let lit = null;            // { el, pieces, done, from, dur, n }
+function follow() {
+  if (!P || !ui.open || S.mode === 'edit') return;
+  const p = toSong(nowPos() + LEAD);
+  const target = S.mode === 'mark' ? sung()[S.mk] : null;
+  let k = -1;
+  if (!target) while (k + 1 < S.tl.length && S.tl[k + 1].t <= p) k++;
+  const ln = target ? target.ln : k >= 0 ? S.tl[k].ln : -1;
+  if (ln !== S.cur) light(ln, target ? null : S.tl[k], S.tl[k + 1]);
+  if (!lit || !lit.pieces) return;
+  const c = ((p - LEAD - lit.from) / lit.dur) * lit.n;
+  while (lit.done < lit.pieces.length && lit.pieces[lit.done].i < c) lit.pieces[lit.done++].el.classList.add('sg');
+  while (lit.done > 0 && lit.pieces[lit.done - 1].i >= c) lit.pieces[--lit.done].el.classList.remove('sg');
+}
+function light(ln, mark, next) {
+  const jump = S.cur !== -2;
+  S.cur = ln;
+  lit = null;
+  let past = ln >= 0;
+  for (const el of P.sheet.querySelectorAll('.ll[data-ln]')) {
+    if (+el.dataset.ln === ln) past = false;
+    el.classList.toggle('past', past && S.mode === 'ver');
+    if (!el.classList.contains('now')) continue;
+    el.classList.remove('now');
+    el.style.removeProperty('--z');
+    for (const x of el.querySelectorAll('.sg')) x.classList.remove('sg');
+  }
+  const el = ln >= 0 && lineEl(ln);
+  if (el) {
+    const rg = document.createRange();
+    rg.selectNodeContents(el);
+    el.style.setProperty('--z', clamp((el.clientWidth - 6) / rg.getBoundingClientRect().width, 1, 1.18).toFixed(3));   // crece lo que quepa, sin mover lo demás
+    el.classList.add('now');
+    if (mark) {
+      const pieces = [...el.querySelectorAll('.lp')].map((x) => ({ el: x, i: +x.dataset.i }));
+      lit = { pieces, done: 0, from: mark.t, n: mark.n, dur: Math.max(0.3, Math.min(next ? next.t - mark.t : Infinity, mark.n * S.rate)) };
+    }
+  }
+  if ((S.mode === 'ver' && !ui.follow) || performance.now() < S.hold || !(S.tl.length || S.mode === 'mark')) return;
+  if (!el && !(ln < 0 && jump)) return;
+  const top = Math.max(0, el ? el.offsetTop - P.sheet.clientHeight * 0.32 : 0);
+  P.sheet.scrollTo({ top, behavior: Math.abs(top - P.sheet.scrollTop) < P.sheet.clientHeight ? 'smooth' : 'auto' });
+}
+
+// Marcar: Espacio arranca la canción y después cada Espacio es "aquí empieza este renglón".
+function startMarks() {
+  const list = sung();
+  S.mk = list.findIndex((it) => it.time == null);
+  S.one = S.sure = false;
+  S.hold = 0;
+  if (S.mk === 0) seekTo(0);
+  else if (S.mk > 0) seekTo(fromSong(list[S.mk - 1].time) - 1);   // retomar donde se quedó
+}
+function markTap() {
+  const list = sung(), it = list[S.mk];
+  if (!S.playing || !it) { call('transport', S.playing ? 'stop' : 'play').then(hooks.applyTransport); return; }
+  const lines = S.text.split('\n'), l = splitLine(lines[it.ln]), one = S.one;
+  lines[it.ln] = joinLine(l.text, l.chords, toSong(nowPos()));
+  S.one = S.sure = false;
+  S.mk = one ? -1 : list.findIndex((x, i) => i > S.mk && x.time == null);
+  if (S.mk < 0) S.mk = sung().findIndex((x) => x.time == null && x.ln !== it.ln);
+  setText(lines.join('\n'), false);
+  if (S.mk >= 0) return;
+  if (one) toast('Renglón corregido');
+  else { setMode('ver'); toast('Listo: la letra ya te sigue'); }
+}
+function markBack() {
+  const list = sung(), i = S.mk < 0 ? list.length - 1 : S.mk - 1, it = list[i];
+  if (!it) return;
+  const lines = S.text.split('\n'), t = it.time;
+  lines[it.ln] = lines[it.ln].replace(TIME_RE, '');
+  S.mk = i;
+  S.one = false;
+  setText(lines.join('\n'), false);
+  render();
+  if (t != null) seekTo(fromSong(t) - RUNUP);
+}
+function onMarkKey(e) {
+  if (!P || S.mode !== 'mark' || !ui.open || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName)) return;
+  const act = { ' ': markTap, Backspace: markBack, Escape: () => setMode('ver') }[e.key];
+  if (!act) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (!e.repeat) act();
+}
+// Tocar un renglón: en Ver lleva la canción ahí; al marcar, lo elige para corregirlo.
+function onSheetClick(e) {
+  const ll = e.target.closest('.ll[data-ln]'), it = ll && S.items.get(+ll.dataset.ln);
+  if (!it || S.mode === 'edit' || S.recording) return;
+  S.hold = 0;
+  if (S.mode === 'ver') { if (it.time != null) seekTo(fromSong(it.time) - 1); return; }
+  const list = sung(), i = list.findIndex((x) => x.ln === it.ln);
+  if (i < 0) return;
+  S.mk = i;
+  S.one = it.time != null;
+  const t = it.time != null ? fromSong(it.time) - RUNUP : i && list[i - 1].time != null ? fromSong(list[i - 1].time) - 1 : null;
+  if (t != null) seekTo(t);
+  paintMark();
+  follow();
+}
+function paintMark() {
+  if (!P) return;
+  const set = (v, t) => { P.root.querySelector(`[data-v="${v}"]`).textContent = t; };
+  const list = sung(), left = list.filter((it) => it.time == null).length;
+  P.root.querySelector('.lyr-foot').hidden = S.mode !== 'ver' || !list.length || S.recording;
+  set('foot', !S.tl.length ? 'La hoja te puede seguir sola mientras cantas.' : left ? `Te faltan ${left} renglones por marcar.` : 'Toca un renglón para ir a esa parte.');
+  set('footbtn', !S.tl.length ? 'Marcar renglones' : left ? 'Seguir marcando' : 'Corregir marcas');
+  if (S.mode !== 'mark') return;
+  const it = list[S.mk];
+  set('mkbtn', !S.playing ? 'Reproducir' : it ? 'Marcar' : 'Detener');
+  set('mktxt', !it ? 'Toca el renglón que quieras corregir.' : !S.playing ? 'Espacio arranca la canción.' : `Espacio justo cuando empiece · ${S.mk + 1} de ${list.length}`);
+  if (!S.sure) P.root.querySelector('[data-a="mkclear"]').textContent = 'Borrar marcas';
 }

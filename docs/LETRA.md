@@ -29,8 +29,8 @@ de la sílaba donde cambian. Archivos: `ui/lyrics.js`, `ui/lyrics.css`. Diseño:
 - **Capo**: se guarda en la letra como `{capo: n}`. En Ver los acordes se muestran como posiciones para
   tocar con cejilla y abajo dice "Capo 3: tocas como F#m y suena en Am".
 - **Do Re Mi**: solo cambia cómo se ven (Am → Lam, F#m7/C# → Fa#m7/Do#). El texto se queda igual.
-- **Auto**: desplaza la letra sola **solo mientras la canción suena** (evento `tick` → `playing`) y en Ver.
-  Si mueves la letra con la rueda, sigue desde ahí.
+- **Auto**: con renglones marcados, prende o apaga que la hoja siga a la canción (ver "El marcador"). Sin marcas,
+  desplaza la letra a velocidad fija **solo mientras la canción suena** (evento `tick` → `playing`) y en Ver.
 - **Editar · Sobre la letra**: toca una letra → ventanita con la paleta (acordes de la tonalidad + los que
   ya usa la canción + casilla "Otro"); toca un acorde → cambiarlo o "Quitar acorde"; arrastra un acorde
   a otra letra (también a otra línea). Una marca ocre muestra dónde caerá. `Deshacer` / Ctrl+Z.
@@ -38,6 +38,21 @@ de la sílaba donde cambian. Archivos: `ui/lyrics.js`, `ui/lyrics.css`. Diseño:
   Ctrl+Z lo deshace). **Pegar con Ctrl+V** un bloque de "acordes arriba de la letra" (como en las páginas
   de acordes) lo convierte solo a ChordPro. El botón "Pegar de internet" hace lo mismo leyendo el
   portapapeles (si WebView2 no da permiso, avisa que uses Ctrl+V).
+
+## El marcador: la hoja sigue a la canción
+
+- **Marcar** (una vez por canción): botón "Marcar renglones" al pie de la hoja. Espacio arranca la canción y después
+  cada Espacio (o el botón Marcar) es "aquí empieza este renglón". Retroceso o "Atrás" regresa un renglón y 4 s de
+  canción. Al marcar el último, vuelve a Ver. Los renglones de puros acordes no se marcan. Si lo dejas a medias,
+  "Seguir marcando" retoma donde te quedaste.
+- **Corregir uno solo**: "Corregir marcas", toca el renglón (la canción regresa 4 s antes) y Espacio cuando empiece.
+- **Seguir**: el renglón que toca se resalta 0.3 s antes y crece con `transform` (no mueve nada); lo ya cantado se
+  apaga y las palabras se ponen rojas. La hoja lo deja a un tercio de arriba. Si la mueves con la rueda, espera 4 s.
+  También al grabar. En Ver, tocar un renglón marcado lleva la canción ahí (nunca mientras grabas).
+- El avance por palabra es **estimado** (mediana de segundos por letra de toda la canción); lo exacto es el renglón.
+- La marca se guarda a velocidad normal: si la maqueta va al 75 %, `fromSong`/`toSong` la estiran igual. Si mueves el
+  clip de la original después de marcar, las marcas no se mueven con él.
+- "Borrar marcas" pide un segundo toque. Deshacer regresa toda la pasada de una vez.
 
 ## Formato guardado (ChordPro)
 
@@ -48,6 +63,7 @@ de la sílaba donde cambian. Archivos: `ui/lyrics.js`, `ui/lyrics.css`. Diseño:
 {capo: 2}            ← opcional
 [Verso 1]            ← encabezado: [Texto] que no es acorde, o líneas "Coro:", "Verso 2", "Intro"…
 [Am]Dejo la ventana a[F]bierta por la noche
+[00:12.50][Am]Dejo la…     ← con marca de tiempo al inicio, como en las letras sincronizadas (LRC)
 {soc: Coro} … {eoc}  ← coro con barra a la izquierda ({sov}/{sob} también)
 {c: Repite el coro}  ← comentario
 [Am]   [F]   [E7]   [Am]   (x2)   ← línea solo de acordes
@@ -124,7 +140,7 @@ en `localStorage` (`room99.letra.texto`); en la simulación empieza con una canc
 
 ## Límites (v1)
 
-- La letra no va sincronizada con el tiempo de la canción (Auto es velocidad fija mientras suena).
+- Marca por renglón, no por palabra.
 - Al soltar o tocar se elige la letra exacta (no hay división en sílabas automática).
 - Un acorde muy largo sobre una sílaba corta abre un hueco dentro de la palabra (como en ChordPro).
 - Líneas en mayúsculas como `SI MI` se tomarían por acordes al pegar (Do–Si en español); es raro.
