@@ -18,11 +18,7 @@ const KNOBS = [
 const sign = (v) => (v > 0 ? '+' : v < 0 ? MINUS : '') + Math.abs(Math.round(v * 2) / 2);
 const n = (v) => String(v).replace('-', MINUS);
 
-const btn = document.createElement('button');
-btn.className = 'btn';
-btn.id = 'btnMaster';
-btn.textContent = 'Máster';
-document.getElementById('btnAssist').before(btn);
+const btn = document.getElementById('btnMaster');
 
 let dlg = null, m = null, busy = false;
 

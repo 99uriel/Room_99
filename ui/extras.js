@@ -2,6 +2,7 @@
 import { call } from './bridge.js';
 import { store, hooks } from './store.js';
 import { openMenu, closeMenu, menuIsFor, MINUS } from './kit.js';
+import { ic } from './icons.js';
 
 const apply = (st) => hooks.applyState(st);
 
@@ -33,9 +34,9 @@ function stepper(menu, { label, value, fmt, step, min, max, onSet, extra }) {
 
 // ── metrónomo ──
 const metroBtn = document.createElement('button');
-metroBtn.className = 'tb metro';
+metroBtn.className = 'k br metro';
 metroBtn.title = 'Metrónomo y cuenta';
-metroBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.2 3.5h5.6l3.7 16.5H5.5z"/><path d="M12 15l5-8"/><path d="M7.5 15.5h9"/></svg>';
+metroBtn.innerHTML = ic('metro');
 document.getElementById('btnLoop').after(metroBtn);
 
 const MODES = [['off', 'Apagado'], ['rec', 'Solo al grabar'], ['always', 'Siempre']];
@@ -80,11 +81,10 @@ metroBtn.addEventListener('click', () => {
 });
 
 // ── tono y velocidad del original ──
-const origChip = document.createElement('button');
+export const origChip = document.createElement('button');   // key.js lo pone en la consola de "Tono"
 origChip.className = 'chip';
 origChip.id = 'origChip';
 origChip.title = 'Tono y velocidad de la canción original';
-document.getElementById('latChip').after(origChip);
 
 const SPEEDS = [1, 0.9, 0.8, 0.75, 0.7, 0.6, 0.5];
 const semis = (p) => (p > 0 ? '+' + p : p < 0 ? MINUS + -p : '0');
@@ -95,10 +95,11 @@ export function syncExtras(st) {
   metroBtn.classList.toggle('on', !!m && m.mode !== 'off');
   if (m) metroBtn.title = `Metrónomo · ${Math.round(m.bpm)} BPM${m.countIn ? ` · cuenta de ${m.countIn === 1 ? '1 compás' : '2 compases'}` : ''}`;
   const changed = +o.pitch !== 0 || +o.speed !== 1;
-  const txt = changed ? `Original ${semis(+o.pitch)} · ${Math.round(o.speed * 100)} %` : 'Tono y velocidad';
+  const txt = changed ? `${semis(+o.pitch)} · ${Math.round(o.speed * 100)} %` : 'Normal';
   if (origChip.textContent !== txt) origChip.textContent = txt;
   origChip.classList.toggle('q', !changed);
   origChip.classList.toggle('hot', changed);
+  document.getElementById('toolKey').classList.toggle('dot', changed);
 }
 
 origChip.addEventListener('click', () => {

@@ -103,6 +103,7 @@ function onOutside(e) { if (pop && !pop.contains(e.target) && !anchor?.contains(
 function onKey(e) { if (e.key === 'Escape' && pop) { e.preventDefault(); e.stopPropagation(); closeQueOir(); } }
 
 function place() {
+  if (!anchor?.isConnected) anchor = document.querySelector('[data-act="queoir"]');   // la pista se volvió a dibujar
   const r = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
   const top = r ? Math.max(8, Math.min(r.top - 40, innerHeight - pop.offsetHeight - 8)) : 120;
   pop.style.left = (r ? r.right + 18 : 270) + 'px';
@@ -167,7 +168,7 @@ async function onClick(e) {
 // la etiqueta del botón en la pista
 export function queOirLabel(t) {
   const st = t.stems || [];
-  if (sep) return 'Separando… ' + Math.round((sep.progress || 0) * 100) + ' %';
-  if (!st.length) return store.state?.separator ? '🤖 Separar con IA' : '';
-  return `Qué oír <b>${st.filter(isOn).length}/${st.length}</b> ▾`;
+  if (sep) return 'separando ' + Math.round((sep.progress || 0) * 100) + ' %';
+  if (!st.length) return store.state?.separator ? 'separar con IA ▾' : '';
+  return `oyes ${st.filter(isOn).length} de ${st.length} ▾`;
 }

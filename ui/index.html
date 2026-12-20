@@ -14,46 +14,52 @@
 <body>
 
 <header class="top">
-  <div class="logo"><img src="logo.svg" alt="">ROOM 99</div>
-  <div class="ttl"><b id="sessName">Room 99</b><span id="sessSub"></span></div>
-  <div class="r">
-    <button class="chip" id="inputChip" title="Entrada de audio"><span class="led"></span><span id="inputName">Sin entrada</span></button>
-    <button class="chip q num" id="latChip" title="Ajustes de audio">Latencia —</button>
-    <button class="ib" id="btnUndo" title="Deshacer (Ctrl+Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
-    <button class="ib" id="btnRedo" title="Rehacer (Ctrl+Y)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
-    <button class="btn" id="btnAssist">Asistente</button>
-    <button class="btn pri" id="btnExport">Exportar</button>
+  <div class="tl">
+    <div class="idn">
+      <button class="logo" title="Inicio: tus proyectos"><img src="logo.svg" alt="Room 99"></button>
+      <div class="ttl"><b id="sessName">Room 99</b>
+        <span class="ur"><button class="ub" id="btnUndo" title="Deshacer (Ctrl+Z)" data-ic="undo"></button><button class="ub" id="btnRedo" title="Rehacer (Ctrl+Y)" data-ic="redo"></button></span></div>
+    </div>
+    <div class="tools">
+      <button class="tool" id="toolDrums" title="Baterista: una batería que tú diriges" data-ic="drm"><span>Baterista</span></button>
+      <div id="tunerSlot"></div>
+      <button class="tool" id="toolKey" title="Tonalidad, tono y velocidad de la canción" data-ic="note"><span>Tono</span></button>
+    </div>
+  </div>
+
+  <div class="mach" id="mach">
+    <button class="reel" id="inputChip"><em>Entra</em></button>
+    <div class="reel out" id="reelOut" title="Nivel de lo que sale"><em>Sale</em></div>
+    <div class="win"><div class="t"><b id="clkMain">0:00</b><i id="clkTenth">.0</i></div><div class="st"><em id="status" class="stop">Detenido</em><span id="clkLen">de 0:00</span></div></div>
+    <div class="keys">
+      <button class="k" id="btnStart" title="Al inicio (Inicio / Enter)" data-ic="start"></button>
+      <button class="k" id="btnPlay" title="Reproducir / detener (Espacio)"></button>
+      <button class="k rec" id="btnRec" title="Grabar (R)"><i></i></button>
+      <button class="k br" id="btnLoop" title="Bucle (L)" data-ic="loop"></button>
+    </div>
+  </div>
+
+  <div class="tr">
+    <div class="tools">
+      <button class="tool" id="btnAssist" title="Asistente de mezcla" data-ic="spk"><span>Asistente</span></button>
+      <button class="tool" id="btnMaster" title="Máster de la canción" data-ic="dial"><span>Máster</span></button>
+    </div>
+    <div class="fin">
+      <button class="btn pri" id="btnExport">Exportar</button>
+      <div class="cant" id="singMode" title="Modo cantar: tu voz directa, con reverb"><span class="tg" id="singTg"><i></i></span>Modo cantar</div>
+    </div>
   </div>
 </header>
 
-<section class="tp">
-  <div id="tunerSlot"></div>
-  <div class="deck">
-    <div class="scr">
-      <div class="t"><b id="clkMain">0:00</b><i id="clkTenth">.0</i><span id="clkLen">/ 0:00</span></div>
-      <small id="status" class="stop">DETENIDO</small>
-    </div>
-    <div class="btns">
-      <button class="tb" id="btnStart" title="Al inicio (Inicio / Enter)"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="2.6" height="14" rx="1.3"/><path d="M19 6.3v11.4a1 1 0 0 1-1.56.83l-8.1-5.7a1 1 0 0 1 0-1.66l8.1-5.7A1 1 0 0 1 19 6.3z"/></svg></button>
-      <button class="tb play" id="btnPlay" title="Reproducir / detener (Espacio)"></button>
-      <button class="tb rec" id="btnRec" title="Grabar (R)"><i></i></button>
-      <button class="tb loop" id="btnLoop" title="Bucle (L)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5V10a3.5 3.5 0 0 1 3.5-3.5H19"/><path d="M16 3.5l3 3-3 3"/><path d="M20 12.5V14a3.5 3.5 0 0 1-3.5 3.5H5"/><path d="M8 20.5l-3-3 3-3"/></svg></button>
-    </div>
-  </div>
-  <div class="deck deck2">
-    <div class="cant" id="singMode" title="Modo cantar"><span class="tg" id="singTg"><i></i></span><div><b>Modo cantar</b><small>voz directa + reverb</small></div></div>
-    <div class="scr scr2" title="Toca para hacer una prueba de nivel">
-      <div class="mtop"><span id="mtrLabel">ENTRADA</span><b id="mtrDb">-60 dB</b></div>
-      <div class="segs" id="segs"></div>
-    </div>
-  </div>
-</section>
-
 <section class="arr">
   <div class="rr">
-    <div class="hs">PISTAS<button class="plus" id="btnPlus" title="Agregar pista">+</button></div>
+    <div class="hs">
+      <button class="tab" id="tabTracks">Pistas</button><button class="tab" id="tabLyrics" title="Letra y acordes (Y)">Letra</button>
+      <button class="addt" id="btnPlus" title="Agregar pista" data-ic="plus">Agregar</button>
+    </div>
     <div class="ruler" id="ruler">
       <div class="lstrip" id="lstrip"></div>
+      <div id="parts"></div>
       <div class="sec" id="loopPill" hidden></div>
       <div id="ticks"></div>
       <div class="rph" id="rph"></div>

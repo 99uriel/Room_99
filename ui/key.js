@@ -1,8 +1,10 @@
-// Detector de tonalidad: chip en la barra superior + consola desplegable.
+// Detector de tonalidad: botón "Tono" de la barra superior + consola desplegable (que también
+// lleva el tono y la velocidad de la maqueta, de extras.js).
 // Contrato: docs/TONALIDAD.md (detectKey / keyProgress). Sin el motor simula un resultado.
 
 import { call, on, isMock } from './bridge.js';
 import { esc } from './kit.js';
+import { origChip } from './extras.js';
 
 let chip = null, panel = null, state = null;
 let result = null, busy = false, progress = 0, stale = false;
@@ -18,13 +20,9 @@ const cacheKey = (st) => 'room99.key.' + (st?.session?.folder || st?.session?.na
 
 function mount() {
   if (chip) return;
-  const ttl = document.querySelector('.top .ttl');
-  if (!ttl) return;
-  chip = document.createElement('button');
-  chip.className = 'chip keychip';
-  chip.title = 'Tonalidad de la canción';
-  chip.addEventListener('click', (e) => { e.stopPropagation(); panel ? close() : open(); });
-  ttl.after(chip);
+  chip = document.getElementById('toolKey');
+  if (!chip) return;
+  chip.addEventListener('click', () => (panel ? close() : open()));
   paintChip();
 }
 
@@ -80,11 +78,8 @@ function showError(msg) {
 function paintChip() {
   if (!chip) return;
   const pc = Math.round(progress * 100);
-  chip.classList.toggle('busy', busy);
-  chip.style.setProperty('--p', pc + '%');
-  chip.innerHTML = busy ? `<span class="knote">♪</span><span>Escuchando… <b class="num">${pc} %</b></span>`
-    : result ? `<span class="knote">♪</span><span class="kk">${pretty(result.key)}</span><span class="ke num">${pretty(result.english)}</span>${stale ? '<span class="kst" title="Cambiaron las pistas originales"></span>' : ''}`
-    : '<span class="knote">♪</span><span>Tonalidad</span>';
+  chip.classList.toggle('on', busy);
+  chip.querySelector('span').innerHTML = busy ? pc + ' %' : result ? pretty(result.key) : 'Tono';
 }
 
 // ── consola ──
@@ -105,7 +100,7 @@ function close() {
   document.removeEventListener('pointerdown', outside, true);
   document.removeEventListener('keydown', onKey, true);
 }
-const outside = (e) => { if (panel && !panel.contains(e.target) && !chip.contains(e.target)) close(); };
+const outside = (e) => { if (panel && !panel.contains(e.target) && !chip.contains(e.target) && !e.target.closest('.menu')) close(); };
 const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
 
 const fmt = (s) => { s = Math.max(0, +s || 0); return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
@@ -120,7 +115,7 @@ function paintPanel() {
 
   if (!r) {
     panel.innerHTML = `<div class="kh">TONALIDAD</div>
-      <div class="kempty"><b>¿En qué tono está?</b><span>Escucho las ${n || ''} pista${n === 1 ? '' : 's'} original${n === 1 ? '' : 'es'} y te digo la tonalidad, sus acordes y dónde poner el capo.</span></div>
+      <div class="kempty"><b>¿En qué tono está?</b><span>Escucho ${n === 1 ? 'la canción original' : `las ${n || ''} pistas originales`} y te digo la tonalidad, sus acordes y dónde poner el capo.</span></div>
       <div class="kfoot">${action}</div>`;
   } else {
     const conf = Math.round((+r.confidence || 0) * 100);
@@ -143,6 +138,11 @@ function paintPanel() {
       ${secs}
       <div class="kfoot">${action}</div>`;
   }
+  const orig = document.createElement('div');
+  orig.className = 'krow korig';
+  orig.innerHTML = '<span>Tono y velocidad de la maqueta</span>';
+  orig.append(origChip);
+  panel.querySelector('.kfoot').before(orig);
   const go = panel.querySelector('#keyGo');
   if (go) go.addEventListener('click', detect);
   const r0 = chip.getBoundingClientRect();

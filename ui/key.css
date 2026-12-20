@@ -1,13 +1,8 @@
-/* Detector de tonalidad: chip de la barra superior + consola desplegable (ui/key.js). */
+/* Detector de tonalidad: consola del botón "Tono" (ui/key.js). */
 .acc{font-style:normal;font-family:"Segoe UI Symbol","Segoe UI",sans-serif;font-weight:400;font-size:.92em;margin-left:.02em}
 
-.keychip{flex:none;gap:9px;color:var(--tx)}
-.keychip .knote{flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:var(--ochre);color:var(--heath);font:400 12px/1 "Segoe UI Symbol",sans-serif}
-.keychip .kk{font:400 14px var(--cooper);color:var(--cream)}
-.keychip .ke{font-size:11.5px;color:var(--ochre)}
-.keychip .kst{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ochre)}
-.keychip.busy{background:linear-gradient(90deg,#3a2614 var(--p,0%),#16110e var(--p,0%));border-color:#6b4320}
-.keychip.busy b{font-weight:400;color:var(--ochre)}
+.korig{align-items:center;padding-top:9px;border-top:1px solid #2a1e17}
+.korig .chip{height:28px;font-size:12.5px}
 
 .keycon{position:fixed;z-index:40;width:344px;padding:14px 16px 14px;border-radius:16px;background:var(--night);border:1px solid #3a2b22;
   box-shadow:0 18px 40px rgba(0,0,0,.6);color:var(--tx);display:flex;flex-direction:column;gap:9px}

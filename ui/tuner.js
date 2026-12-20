@@ -1,19 +1,19 @@
 // Room 99 · afinador cromático (ver docs/AFINADOR.md).
-// Vive en el hueco izquierdo de la barra de transporte (#tunerSlot): cerrado es un botón
-// "Afinador"; abierto, una pantalla con la nota, la aguja de cents y los Hz.
+// Vive en la barra de arriba (#tunerSlot): un botón "Afinador" que despliega una pantalla
+// con la nota, la aguja de cents y los Hz.
 // Con el motor usa setTuner / setTunerReference y escucha el evento "tuner" (~30 por segundo).
 // Sin motor (navegador normal) simula una guitarra que se va afinando, para probar la interfaz.
 // Tecla T abre y cierra. Por URL, ?afinador lo abre al cargar.
 
 import { call, on, isMock } from './bridge.js';
 import { openMenu, closeMenu, menuIsFor } from './kit.js';
+import { ic } from './icons.js';
 
 const REF_KEY = 'room99.afinador.la';
 const REFS = [430, 432, 435, 438, 439, 440, 441, 442, 443, 444, 445, 450];
 const NAMES = ['Do', 'Do#', 'Re', 'Re#', 'Mi', 'Fa', 'Fa#', 'Sol', 'Sol#', 'La', 'La#', 'Si'];
 const LETTERS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const FORK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8a4 4 0 0 0 8 0v-8"/><path d="M12 14.5v7"/></svg>';
 
 const el = {};
 const P = { note: null, c: null, hz: null, st: null, ref: null };   // lo último pintado
@@ -30,24 +30,14 @@ function saveRef(v) {
 const idle = () => ({ active: false, note: '', octave: 0, noteName: '', cents: 0, hz: 0, inTune: false, reference: ref });
 
 // ── armado ──
-function host() {
-  let s = document.getElementById('tunerSlot');
-  if (!s) {
-    s = document.querySelector('.tp > div:empty');   // el hueco vacío de la barra de transporte
-    if (s) s.classList.add('tun-host');
-  }
-  return s;
-}
-
 function build() {
-  const h = host();
+  const h = document.getElementById('tunerSlot');
   if (!h) return false;
   deck = document.createElement('div');
-  deck.className = 'deck tun-deck';
+  deck.className = 'tun-deck';
   deck.innerHTML = `
-    <button class="tb tun-btn" type="button" title="Afinador (T)">${FORK}</button>
-    <div class="tun-lab" title="Afinador (T)"><b>Afinador</b><small>guitarra, piano y voz</small></div>
-    <div class="scr tun-scr idle">
+    <button class="tool tun-btn" type="button" title="Afinador (T)">${ic('fork')}<span>Afinador</span></button>
+    <div class="tun-scr idle">
       <div class="tun-note"><b>—</b><i></i><sub></sub></div>
       <div class="tun-mid">
         <div class="tun-scale"><div class="tun-zone"></div><div class="tun-fill"></div><div class="tun-ndl"></div></div>
@@ -57,7 +47,7 @@ function build() {
     </div>`;
   const q = (s) => deck.querySelector(s);
   Object.assign(el, {
-    btn: q('.tun-btn'), lab: q('.tun-lab'), scr: q('.tun-scr'), scale: q('.tun-scale'), ndl: q('.tun-ndl'), fill: q('.tun-fill'),
+    btn: q('.tun-btn'), scr: q('.tun-scr'), scale: q('.tun-scale'), ndl: q('.tun-ndl'), fill: q('.tun-fill'),
     noteB: q('.tun-note b'), noteI: q('.tun-note i'), noteSub: q('.tun-note sub'),
     st: q('.tun-st span'), ref: q('.tun-ref'), c: q('.tun-c'), hz: q('.tun-hz'),
   });
@@ -69,7 +59,6 @@ function build() {
     el.scale.insertBefore(t, el.scale.firstChild);
   }
   el.btn.addEventListener('click', toggleTuner);
-  el.lab.addEventListener('click', toggleTuner);
   el.ref.addEventListener('click', refMenu);
   new ResizeObserver(() => { half = Math.max(0, el.scale.clientWidth / 2 - 2); paintNeedle(); }).observe(el.scale);
   h.appendChild(deck);

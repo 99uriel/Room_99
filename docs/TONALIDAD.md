@@ -104,8 +104,9 @@ void Session::detectKey (const juce::var& trackIds, std::function<void (juce::va
 .withNativeFunction ("detectKey", [&s] (const Args& a, Completion done) { s.detectKey (argAt (a, 0), std::move (done)); })
 ```
 
-**index.html**: `<link rel="stylesheet" href="key.css">` después de `styles.css`. El chip se monta solo
-en la barra superior, justo después del título de la sesión (`.top .ttl`), y abre la consola al hacer clic.
+**index.html**: `<link rel="stylesheet" href="key.css">` después de `styles.css`. Usa el botón
+`#toolKey` ("Tono") de las herramientas de arriba: muestra el tono detectado y abre la consola, donde también
+está "Tono y velocidad de la maqueta".
 
 **app.js**
 ```js

@@ -80,10 +80,8 @@ Funciones puras exportadas (para pruebas): `toChordPro`, `hasChordLines`, `trans
 
 1. `index.html`, en `<head>` después de `styles.css`:
    `<link rel="stylesheet" href="lyrics.css">`
-2. Botón: lo más simple es dejar que `initLyrics()` lo cree (queda primero en `.top .r`:
-   `[Letra] [Entrada] [Latencia] [Asistente] [Exportar WAV]`). Si prefieres ponerlo a mano:
-   `<button class="chip lyr-tbtn" id="btnLyrics" title="Letra y acordes (T)">Letra</button>` y pasarlo
-   como `initLyrics({ button: document.getElementById('btnLyrics') })`.
+2. Botón: es la pestaña "Letra" (`#tabLyrics`) junto a "Pistas"; app.js la pasa con
+   `LYRICS.initLyrics({ button: el.tabLyrics, shortcut: 'y' })`. Sin `button`, crea uno propio.
 3. `app.js`: `import * as LYRICS from './lyrics.js';` y, después de armar la interfaz, `LYRICS.initLyrics();`
    (z-index 8 dentro de `.arr`: queda bajo los menús 50, avisos 60 y el Home 90).
 4. La tecla `T` no choca con las de app.js (Espacio, R, L, Inicio/Enter, Esc).

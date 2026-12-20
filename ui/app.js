@@ -4,6 +4,8 @@ import { call, on, isMock } from './bridge.js';
 import { $, clamp, fmtTime, toast, openMenu, closeMenu, menuIsFor, dragState } from './kit.js';
 import { store, hooks, trackById, clipById } from './store.js';
 import './controls.js';
+import { ic } from './icons.js';
+import { setLevels, setTape } from './reels.js';
 import * as TL from './timeline.js';
 import * as BD from './board.js';
 import { initHome } from './home.js';
@@ -17,11 +19,8 @@ import { syncMaster } from './master.js';
 import { openLevelTest } from './level.js';
 
 const el = {};
-for (const id of ['sessName', 'sessSub', 'inputChip', 'inputName', 'latChip', 'btnAssist', 'btnExport', 'clkMain', 'clkTenth', 'clkLen',
-  'status', 'btnStart', 'btnPlay', 'btnRec', 'btnLoop', 'singMode', 'singTg', 'mtrLabel', 'mtrDb', 'segs', 'rows']) el[id] = document.getElementById(id);
-
-const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.6v12.8a1.1 1.1 0 0 0 1.66.95l10.3-6.4a1.1 1.1 0 0 0 0-1.9L9.66 4.65A1.1 1.1 0 0 0 8 5.6z"/></svg>';
-const ICON_STOP = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.4"/></svg>';
+for (const id of ['sessName', 'inputChip', 'btnAssist', 'btnExport', 'clkMain', 'clkTenth', 'clkLen', 'mach',
+  'status', 'btnStart', 'btnPlay', 'btnRec', 'btnLoop', 'singMode', 'singTg', 'tabTracks', 'tabLyrics', 'rows']) el[id] = document.getElementById(id);
 
 // ── estado ──
 function applyState(st) {
@@ -83,16 +82,16 @@ const setText = (e, v) => { if (e.textContent !== v) e.textContent = v; };   // 
 function renderTop() {
   const st = store.state, d = st.device || {};
   setText(el.sessName, st.session?.name || 'Sesión sin nombre');
-  const sr = +d.sampleRate;
-  setText(el.sessSub, d.name ? `${d.name}${sr ? ' · ' + (sr / 1000).toFixed(1).replace(/\.0$/, '') + ' kHz' : ''}` : 'Sin dispositivo de audio');
-  el.sessSub.title = st.session?.folder || '';
-  setText(el.inputName, st.currentInput || 'Sin entrada');
-  el.inputChip.title = st.currentInput ? 'Entrada de audio: ' + st.currentInput : 'Entrada de audio';
-  setText(el.latChip, d.latencyMs != null && isFinite(d.latencyMs) ? `Latencia ${(+d.latencyMs).toFixed(1)} ms` : 'Ajustes de audio');
+  el.sessName.title = st.session?.folder || '';
+  el.inputChip.classList.toggle('none', !st.currentInput);
+  el.inputChip.title = `${st.currentInput ? 'Entra: ' + st.currentInput : 'No hay entrada de audio'}${d.name ? ' · ' + d.name : ''}\nToca para cambiarla o hacer la prueba de nivel`;
   el.singTg.classList.toggle('on', !!st.singMode);
-  setText(el.mtrLabel, 'ENTRADA · ' + (st.currentInput || 'ninguna').toLocaleUpperCase('es-MX'));
-  el.mtrLabel.title = st.currentInput || '';
-  setText(el.clkLen, '/ ' + fmtTime(st.length));
+  P.side = null;
+}
+// "Mixer USB · 48 kHz"
+function deviceText(d = {}) {
+  const sr = +d.sampleRate;
+  return d.name ? `${d.name}${sr ? ' · ' + (sr / 1000).toFixed(1).replace(/\.0$/, '') + ' kHz' : ''}` : 'Sin dispositivo de audio';
 }
 
 el.inputChip.addEventListener('click', () => {
@@ -104,11 +103,12 @@ el.inputChip.addEventListener('click', () => {
   for (const name of st.inputs || []) {
     items.push({ label: name, checked: name === st.currentInput, onClick: () => call('setInput', name).then(applyState) });
   }
-  items.push({ sep: true }, { label: 'Prueba de nivel…', onClick: openLevelTest }, { label: 'Ajustes de audio…', onClick: () => call('audioSettings') });
-  openMenu(el.inputChip, items, { align: 'right' });
+  const ms = st.device?.latencyMs;
+  items.push({ sep: true }, { text: deviceText(st.device) }, { label: 'Prueba de nivel…', onClick: openLevelTest },
+    { label: 'Ajustes de audio…', sub: ms != null && isFinite(ms) ? `latencia ${(+ms).toFixed(1)} ms` : '', onClick: () => call('audioSettings') });
+  openMenu(el.inputChip, items);
 });
-el.latChip.addEventListener('click', () => call('audioSettings'));
-document.querySelector('.scr2').addEventListener('click', openLevelTest);
+document.getElementById('toolDrums').addEventListener('click', TL.openOrAddDrums);
 el.btnAssist.addEventListener('click', toggleAssistant);
 
 // exportar WAV
@@ -232,16 +232,7 @@ function syncClock(snap) {
 }
 
 // ── medidores: subida inmediata, caída suave (~300 ms) ──
-const SEGS = 24;
-const segEls = [], segCls = [];
-for (let i = 0; i < SEGS; i++) {
-  const s = document.createElement('span');
-  if (i >= 21) s.className = 'r';
-  el.segs.appendChild(s);
-  segEls.push(s);
-  segCls.push(s.className);
-}
-const M = { inp: 0, peak: 0, peakT: 0, l: 0, r: 0, last: 0, txtT: 0, txt: '' };
+const M = { inp: 0, peak: 0, peakT: 0, out: 0, outPk: 0, outPkT: 0, last: 0 };
 const lvl = (db) => clamp(((isFinite(db) ? db : -100) + 60) / 60, 0, 1);   // −60..0 dB → 0..1
 
 // devuelve true si algo sigue cayendo (hace falta otro cuadro)
@@ -249,41 +240,22 @@ function meters(now) {
   const dt = clamp((now - M.last) / 1000, 0, 0.1);
   M.last = now;
   const k = 1 - Math.exp(-dt / 0.1);
-  const t = store.tick, tIn = lvl(t.inputDb), tL = lvl(t.outL), tR = lvl(t.outR);
+  const t = store.tick, tIn = lvl(t.inputDb), tOut = Math.max(lvl(t.outL), lvl(t.outR));
   const ease = (cur, tg) => (tg >= cur ? tg : cur + (tg - cur) * k);
   M.inp = ease(M.inp, tIn);
-  M.l = ease(M.l, tL);
-  M.r = ease(M.r, tR);
+  M.out = ease(M.out, tOut);
   if (M.inp >= M.peak) { M.peak = M.inp; M.peakT = now; } else if (now - M.peakT > 900) M.peak = Math.max(M.inp, M.peak - 0.5 * dt);
-  const lit = Math.round(M.inp * SEGS), pk = Math.round(M.peak * SEGS) - 1;
-  for (let i = 0; i < SEGS; i++) {
-    const onSeg = i < lit || (i === pk && pk >= lit);
-    const c = (i >= 21 ? 'r' : '') + (onSeg ? (i >= 21 ? ' a' : i < 16 ? 'a' : 'b') : '');
-    if (c !== segCls[i]) { segCls[i] = c; segEls[i].className = c; }
-  }
-  if (now - M.txtT > 180) {
-    M.txtT = now;
-    const db = M.inp * 60 - 60;
-    const txt = db <= -59.5 ? '-60 dB' : Math.round(db) + ' dB';   // Cooper Black: guion normal
-    if (txt !== M.txt) { M.txt = txt; el.mtrDb.textContent = txt; }
-  }
-  BD.setOutMeter(M.l, M.r);
+  if (M.out >= M.outPk) { M.outPk = M.out; M.outPkT = now; } else if (now - M.outPkT > 900) M.outPk = Math.max(M.out, M.outPk - 0.5 * dt);
+  setLevels(M.inp, M.peak, M.out, M.outPk);
   const e = 0.001;
-  return M.inp > tIn + e || M.l > tL + e || M.r > tR + e || M.peak > M.inp + e;
+  return M.inp > tIn + e || M.out > tOut + e || M.peak > M.inp + e || M.outPk > M.out + e;
 }
 
 // ── pintado: solo toca lo que cambió ──
-const P = { tenths: null, playing: null, recording: null, looping: null, status: null };
-function statusOf(t) {
-  let text, cls;
-  if (t.recording) {
-    const a = store.state.tracks.find((x) => x.armed);
-    text = 'GRABANDO' + (a ? ' · ' + a.name.toLocaleUpperCase('es-MX') : '');
-    cls = 'rec';
-  } else if (t.playing) { text = 'REPRODUCIENDO'; cls = ''; } else { text = 'DETENIDO'; cls = 'stop'; }
-  if (t.looping) text += ' · BUCLE';
-  return { text, cls };
-}
+const P = { tenths: null, playing: null, recording: null, looping: null, status: null, side: null };
+const statusOf = (t) => (t.recording ? ['Grabando', 'rec'] : t.playing ? ['Sonando', ''] : ['Detenido', 'stop']);
+// la segunda línea: qué pista se graba, o cuánto dura la canción
+const sideOf = (t) => (t.recording && store.state.tracks.find((x) => x.armed)?.name) || (store.state.currentInput ? 'de ' + fmtTime(store.state.length) : 'sin entrada de audio');
 // force: después de reconstruir las pistas o cambiar de tamaño (vuelve a colocar cabezal, bucle y toma)
 function paint(force, now = performance.now()) {
   const t = store.tick;
@@ -294,10 +266,12 @@ function paint(force, now = performance.now()) {
     P.tenths = tenths;
     el.clkMain.textContent = fmtTime(pos);
     el.clkTenth.textContent = '.' + (tenths % 10);
+    setTape(clamp(pos / (store.state.length || 1), 0, 1));
   }
   if (t.playing !== P.playing) {
     P.playing = !!t.playing;
-    el.btnPlay.innerHTML = t.playing ? ICON_STOP : ICON_PLAY;
+    el.btnPlay.innerHTML = ic(t.playing ? 'stop' : 'play');
+    el.mach.classList.toggle('roll', !!t.playing);
     el.btnPlay.classList.toggle('on', !!t.playing);
     el.btnPlay.title = t.playing ? 'Detener (Espacio)' : 'Reproducir (Espacio)';
   }
@@ -312,12 +286,13 @@ function paint(force, now = performance.now()) {
     P.looping = !!t.looping;
     el.btnLoop.classList.toggle('on', !!t.looping);
   }
-  const s = statusOf(t);
-  if (s.text !== P.status) {
-    P.status = s.text;
-    el.status.textContent = s.text;
-    el.status.className = s.cls;
+  const [text, cls] = statusOf(t), side = sideOf(t);
+  if (text !== P.status) {
+    P.status = text;
+    el.status.textContent = text;
+    el.status.className = cls;
   }
+  if (side !== P.side) { P.side = side; el.clkLen.textContent = side; }
   TL.updatePlayhead(pos, force);
   TL.updateLoop(force);
   TL.updateRecClip(pos, force);
@@ -385,7 +360,8 @@ new ResizeObserver(() => {
 // ── arranque ──
 if (isMock) console.info('Room 99: sin motor (window.__JUCE__), usando la simulación de mock.js');
 initHome({ onState: applyState });
-LYRICS.initLyrics({ shortcut: 'y' });   // T es del afinador
+LYRICS.initLyrics({ button: el.tabLyrics, shortcut: 'y' });   // T es del afinador
+el.tabTracks.addEventListener('click', () => LYRICS.openLyrics(false));
 KEY.onResult((r) => LYRICS.setSuggestedChords(r.chords, r.english));
 call('getState').then(applyState).catch((e) => { console.error(e); toast('No se pudo leer la sesión del motor', 'error'); });
 

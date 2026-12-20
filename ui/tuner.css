@@ -1,22 +1,10 @@
-/* Room 99 · afinador. Consola en el hueco izquierdo de la barra de transporte,
-   simétrica a "Modo cantar + entrada" de la derecha. Ver docs/AFINADOR.md.
+/* Room 99 · afinador: botón de la barra de arriba que despliega una pantalla. Ver docs/AFINADOR.md.
    Sin text-shadow ni filter: drop-shadow (en WebView2 dejan pixeles sueltos). */
 
-#tunerSlot,.tp>.tun-host{display:flex;align-items:center;min-width:0;container-type:inline-size}
-.tun-deck{justify-self:start;display:flex;align-items:center;gap:12px;max-width:100%;min-width:0;padding:6px 16px 6px 6px}
-.tun-deck.open{flex:1 1 auto;max-width:430px;padding-right:6px}
-.tun-deck .tb{flex:none}
-.tun-btn svg{width:21px;height:21px}
-.tun-btn.on{color:var(--ochre);border-color:#8a5523;background:radial-gradient(circle at 35% 28%,#4f3a2b,#2a1e17 78%)}
-.tun-btn.on:after{content:"";position:absolute;top:6px;right:6px;width:6px;height:6px;border-radius:50%;background:var(--ochre);box-shadow:0 0 6px var(--ochre)}
-.tun-lab{cursor:pointer;min-width:0}
-.tun-lab b{display:block;font:400 14.5px var(--cooper);color:var(--tx);white-space:nowrap}
-.tun-lab small{display:block;color:var(--mu);font-size:11.5px;white-space:nowrap}
-.tun-deck.open .tun-lab{display:none}
+#tunerSlot{position:relative}
+.tun-scr{position:absolute;left:-60px;top:84px;width:430px;height:76px;display:grid;grid-template-columns:auto minmax(64px,1fr) auto;align-items:center;column-gap:16px;padding:6px 20px;
+  border-radius:14px;background:var(--night);border:1px solid #6b4a2c;box-shadow:0 16px 34px rgba(0,0,0,.65)}
 .tun-deck:not(.open) .tun-scr{display:none}
-
-/* pantalla */
-.scr.tun-scr{width:auto;flex:1 1 auto;min-width:0;display:grid;grid-template-columns:auto minmax(64px,1fr) auto;align-items:center;column-gap:13px;padding:4px 15px 4px 14px}
 .tun-note{display:flex;align-items:baseline;min-width:58px;font-family:var(--cooper);color:var(--cream);line-height:1;white-space:nowrap}
 .tun-note b{font-weight:400;font-size:32px}
 .tun-note i{font-style:normal;font-size:17px;align-self:flex-start;margin:1px 0 0 1px}
@@ -56,19 +44,3 @@
 .tun-scr.idle .tun-fill{opacity:0}
 .tun-scr.idle .tun-st{color:#8d8478}
 .tun-scr.idle .tun-st:before{background:#4d3b2e;box-shadow:none}
-
-/* hueco angosto (ventanas chicas) */
-@container (max-width:390px){
-  .scr.tun-scr{column-gap:10px;padding:4px 12px}
-  .tun-hz{display:none}
-}
-@container (max-width:300px){
-  .tun-ref{display:none}
-  .tun-deck:not(.open) .tun-lab small{display:none}
-}
-@container (max-width:240px){
-  .scr.tun-scr{grid-template-columns:auto auto;justify-content:space-between}
-  .tun-mid{display:none}
-  .tun-deck:not(.open) .tun-lab{display:none}
-  .tun-deck:not(.open){padding-right:6px}
-}

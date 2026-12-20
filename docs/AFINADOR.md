@@ -62,8 +62,8 @@ TunerReading = {
        done (s.getTuner().getReading());
    })
    ```
-5. `index.html`: `<link rel="stylesheet" href="tuner.css">` y, en la barra de transporte, el `<div></div>` vacío
-   pasa a `<div id="tunerSlot"></div>` (si no, tuner.js usa `.tp > div:empty`).
+5. `index.html`: `<link rel="stylesheet" href="tuner.css">` y `<div id="tunerSlot"></div>` entre las
+   herramientas de arriba (Baterista, Afinador, Tono). Ahí pone su botón y la pantalla que se despliega debajo.
 6. `app.js`: `import './tuner.js';` (la tecla T abre/cierra; `?afinador` lo abre al cargar).
 
 Sin motor, tuner.js simula una guitarra que se va afinando (no toca mock.js).
