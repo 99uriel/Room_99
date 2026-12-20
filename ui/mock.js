@@ -207,7 +207,14 @@ export function createMock(emit) {
     return T;
   }
 
-  function peaks(clipId, points) {
+  function peaks(clipId, points, from, secs) {
+    if (secs) {   // un pedazo, para el zoom: la misma onda con más detalle
+      const len = findClip(clipId)?.c.length || 1, all = peaks(clipId, 4000);
+      return Array.from({ length: points }, (_, i) => {
+        const at = from + (i / points) * secs;
+        return all[Math.min(3999, Math.floor((at / len) * 4000))] * (0.55 + 0.45 * Math.abs(Math.sin(Math.floor(at * 50) * 12.9)));
+      });
+    }
     const f = findClip(clipId);
     const n = Math.max(1, Math.min(4000, points | 0));
     if (!f) return [];
@@ -346,6 +353,15 @@ export function createMock(emit) {
         if (!c) continue;
         for (const o of t.clips) if (Math.min(o.start + o.length, c.start + c.length) - Math.max(o.start, c.start) > 0.05) o.muted = o !== c;
       }
+      return st;
+    },
+    moveClip(id, d) {
+      const t = st.tracks.find((x) => x.clips.some((c) => c.id === id)), c = t.clips.find((x) => x.id === id);
+      const hid = c.start < 1e-4 ? c.offset || 0 : 0, at = c.start - hid + d, nh = Math.max(0, -at);
+      c.start = Math.max(0, at); c.offset = (c.offset || 0) - hid + nh; c.length += hid - nh;
+      const on = (a, b) => Math.min(a.start + a.length, b.start + b.length) - Math.max(a.start, b.start) > Math.min(2, a.length / 2, b.length / 2);
+      for (const o of t.clips) if (o !== c && !o.muted && on(o, c)) o.muted = true;
+      for (const o of [...t.clips].reverse()) if (o.muted && !t.clips.some((x) => x !== o && !x.muted && on(x, o))) o.muted = false;
       return st;
     },
     removeClip(id) {

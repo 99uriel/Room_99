@@ -41,10 +41,13 @@ namespace
     }
     constexpr int maxBackups = 20;
 
-    /** Two takes are alternatives when they share more than a moment of the song. */
+    /** Two takes are alternatives when they share more than 2 s of the song, or half of the shorter one.
+        Neighbours that only touch both keep playing. The UI uses the same rule (overlaps, in timeline.js). */
     bool takesOverlap (te::Clip& a, te::Clip& b)
     {
-        return a.getEditTimeRange().getIntersectionWith (b.getEditTimeRange()).getLength().inSeconds() > 0.05;
+        auto ra = a.getEditTimeRange(), rb = b.getEditTimeRange();
+        auto half = std::min (ra.getLength().inSeconds(), rb.getLength().inSeconds()) / 2.0;
+        return ra.getIntersectionWith (rb).getLength().inSeconds() > std::min (2.0, half);
     }
 
     /** Tracktion's audio cache closes a project's files about 2 s after the project closes;
@@ -1843,6 +1846,37 @@ juce::var Session::selectTake (const juce::String& clipId)
     return getState();
 }
 
+namespace
+{
+    /** The silenced takes that share their part of the song with this one, newest first. */
+    std::vector<te::Clip*> takesSilencedBy (te::ClipTrack& track, te::Clip& clip)
+    {
+        std::vector<te::Clip*> silenced;
+
+        if (! clip.isMuted())
+            for (auto other : track.getClips())
+                if (other != &clip && other->isMuted() && takesOverlap (*other, clip))
+                    silenced.push_back (other);
+
+        std::sort (silenced.begin(), silenced.end(),
+                   [] (auto a, auto b) { return a->itemID.getRawID() > b->itemID.getRawID(); });
+        return silenced;
+    }
+
+    /** Where nothing sounds any more, the newest take plays again. */
+    void playUncovered (te::ClipTrack& track, const std::vector<te::Clip*>& silenced)
+    {
+        for (auto take : silenced)
+        {
+            auto clips = track.getClips();
+
+            if (std::none_of (clips.begin(), clips.end(),
+                              [take] (auto c) { return c != take && ! c->isMuted() && takesOverlap (*c, *take); }))
+                take->setMuted (false);
+        }
+    }
+}
+
 /** Takes a recording out of the song. Its WAV stays in the project folder, so undo can bring it back.
     If it was silencing other takes of the same part, the newest of them plays again. */
 juce::var Session::removeClip (const juce::String& clipId)
@@ -1859,28 +1893,55 @@ juce::var Session::removeClip (const juce::String& clipId)
         return getState();
     }
 
-    std::vector<te::Clip*> silenced;
-
-    if (! clip->isMuted())
-        for (auto other : track->getClips())
-            if (other != clip.get() && other->isMuted() && takesOverlap (*other, *clip))
-                silenced.push_back (other);
-
-    std::sort (silenced.begin(), silenced.end(),
-               [] (auto a, auto b) { return a->itemID.getRawID() > b->itemID.getRawID(); });   // newest first
+    auto silenced = takesSilencedBy (*track, *clip);
 
     edit->getUndoManager().beginNewTransaction();
     clip->removeFromParent();
+    playUncovered (*track, silenced);
+    markChanged();
+    return getState();
+}
 
-    for (auto take : silenced)
+/** Moves a recording earlier or later. What would fall before 0:00 is hidden, not lost:
+    it comes back when the take moves to the right again. */
+juce::var Session::moveClip (const juce::String& clipId, double seconds)
+{
+    te::Clip::Ptr clip (te::findClipForID (*edit, te::EditItemID::fromString (clipId)));
+    auto track = clip != nullptr ? clip->getClipTrack() : nullptr;
+
+    if (track == nullptr || track->state.getProperty (kindProperty, kindMine).toString() != kindMine
+         || ! std::isfinite (seconds) || ! canChangeStructure())
+        return getState();
+
+    if (isRecording())
     {
-        auto clips = track->getClips();
-
-        if (std::none_of (clips.begin(), clips.end(),
-                          [take] (auto c) { return c != take && ! c->isMuted() && takesOverlap (*c, *take); }))
-            take->setMuted (false);
+        toast (text ("Termina de grabar antes de mover una toma."));
+        return getState();
     }
 
+    const auto pos = clip->getPosition();
+    const double start = pos.getStart().inSeconds(), offset = pos.getOffset().inSeconds();
+    const double hidden = start < 1.0e-4 ? offset : 0.0;
+    const double origin = start - hidden + seconds;      // where the audio begins, maybe before 0:00
+    const double newHidden = std::max (0.0, -origin);
+    const double newLength = pos.getLength().inSeconds() + hidden - newHidden;
+
+    if (newLength < 0.1)
+        return getState();
+
+    auto silenced = takesSilencedBy (*track, *clip);
+    const auto newStart = te::TimePosition::fromSeconds (std::max (0.0, origin));
+
+    edit->getUndoManager().beginNewTransaction();
+    clip->setPosition ({ { newStart, te::TimeDuration::fromSeconds (newLength) },
+                         te::TimeDuration::fromSeconds (offset - hidden + newHidden) });
+
+    if (! clip->isMuted())
+        for (auto other : track->getClips())
+            if (other != clip.get() && ! other->isMuted() && takesOverlap (*other, *clip))
+                other->setMuted (true);
+
+    playUncovered (*track, silenced);
     markChanged();
     return getState();
 }
@@ -2075,7 +2136,8 @@ void Session::addOriginal (const juce::File& source, const juce::File& file)
     }
 }
 
-void Session::getPeaks (const juce::String& clipId, int numPoints, std::function<void (juce::var)> done)
+void Session::getPeaks (const juce::String& clipId, int numPoints, double from, double seconds,
+                        std::function<void (juce::var)> done)
 {
     auto clip = edit != nullptr ? dynamic_cast<te::WaveAudioClip*> (te::findClipForID (*edit, te::EditItemID::fromString (clipId)))
                                 : nullptr;
@@ -2088,8 +2150,12 @@ void Session::getPeaks (const juce::String& clipId, int numPoints, std::function
 
     auto file   = clip->getOriginalFile();
     auto pos    = clip->getPosition();
-    auto offset = pos.getOffset().inSeconds();
-    auto length = pos.getLength().inSeconds();
+    auto ratio  = clip->getSpeedRatio();   // seconds of file per second of song
+    from        = juce::jlimit (0.0, pos.getLength().inSeconds(), from);
+    auto length = pos.getLength().inSeconds() - from;
+    if (seconds > 0) length = std::min (length, seconds);
+    auto offset = (pos.getOffset().inSeconds() + from) * ratio;
+    length *= ratio;
     auto points = juce::jlimit (8, 6000, numPoints);
     auto& formats = engine.getAudioFileFormatManager().readFormatManager;
 
@@ -2105,7 +2171,6 @@ void Session::getPeaks (const juce::String& clipId, int numPoints, std::function
         {
             auto start = std::max ((juce::int64) 0, (juce::int64) (offset * reader->sampleRate));
             auto total = std::min ((juce::int64) (length * reader->sampleRate), reader->lengthInSamples - start);
-            auto perPoint = std::max ((juce::int64) 1, total / points);
             auto numChannels = juce::jmin (2, (int) reader->numChannels);
             peaks.ensureStorageAllocated (points);
 
@@ -2119,7 +2184,8 @@ void Session::getPeaks (const juce::String& clipId, int numPoints, std::function
                 if (total > 0)
                 {
                     juce::Range<float> ranges[2];
-                    reader->readMaxLevels (start + i * perPoint, perPoint, ranges, numChannels);
+                    const auto a = i * total / points, b = std::max (a + 1, (i + 1) * total / points);   // never drifts from the ruler
+                    reader->readMaxLevels (start + a, b - a, ranges, numChannels);
 
                     for (int ch = 0; ch < numChannels; ++ch)
                         peak = juce::jmax (peak, ranges[ch].getEnd(), -ranges[ch].getStart());

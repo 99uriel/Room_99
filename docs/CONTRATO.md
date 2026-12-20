@@ -30,7 +30,7 @@ una simulación en memoria con el mismo contrato, para probar la interfaz sin el
 | `addTrack` | `name` | `State` |
 | `removeTrack` | `trackId` | `State` |
 | `importOriginals` | — (abre el selector de archivos; lo que no sea WAV, AIFF, FLAC, Ogg o MP3 **por dentro** se convierte a WAV, `source/Decode.*`) | `State` |
-| `getPeaks` | `clipId`, `points` | `number[]` (0..1, uno por punto) |
+| `getPeaks` | `clipId`, `points`, `from?`, `seconds?` | `number[]` (0..1, uno por punto); con `from` y `seconds`, solo ese pedazo del clip (para el zoom) |
 | `setInput` | `inputName` | `State` |
 | `getOutputs` | — (se pide al abrir el menú Output) | `{ outputs: string[], current: string }`, vacíos si no hay ninguna |
 | `setOutput` | `outputName` | `State` |
@@ -117,8 +117,9 @@ Los VST3 usan `"vst3:<identificador>"` tal como los devuelve `getAvailablePedals
 - Deshacer: `undo()`, `redo()` → estado (historial de Tracktion; Ctrl+Z, Ctrl+Y o Ctrl+Shift+Z).
 - Metrónomo: `setMetronome({ mode: "off"|"rec"|"always", bpm, countIn: 0|1|2 })` → estado. En el estado: `metronome { mode, bpm, beats, countIn }`. La cuenta suena aunque el metrónomo esté apagado.
 - Original: `setOriginal({ pitch: -6..6, speed: 0.5..1 })` → estado; se aplica a todas las pistas originales (Signalsmith Stretch). En el estado: `original { pitch, speed }`, leído de los clips.
-- Tomas: cada clip trae `muted`. Una toma nueva silencia las que tapa en su pista; `selectTake(clipId)` → estado deja sonar esa y silencia las que se le enciman.
+- Tomas: cada clip trae `muted`. Una toma nueva silencia las que tapa en su pista (comparten más de 2 s, o la mitad de la más corta; si solo se rozan, suenan las dos); `selectTake(clipId)` → estado deja sonar esa y silencia las que se le enciman.
 - Borrar una toma (tecla Supr): `removeClip(clipId)` → estado. Solo pistas `mine`; el WAV se queda en la carpeta y `undo()` la regresa. Si tapaba otras tomas, vuelve a sonar la más nueva.
+- Mover una toma (arrastrar, o ← →): `moveClip(clipId, seconds)` → estado. `seconds` es cuánto se corre (negativo = antes). Solo pistas `mine`. Lo que quede antes de 0:00 se esconde (`offset`) y regresa al moverla a la derecha. Si tapa otra toma, la silencia; lo que deja libre vuelve a sonar, como al borrar.
 - Respaldos: copia de `sesion.tracktionedit` en `respaldos/` al abrir y cada 10 min (las últimas 20). `listBackups(project)` → `[{ file, modified }]`; `restoreBackup(project, file)` → `{ list, state }` o `{ error }`.
 - Exportar: `exportWav("wav"|"mp3")`; MP3 a 320 kbps con el codificador de Windows (Media Foundation).
 - Clip para redes: `exportClip({ start, end, title, subtitle, photo })` → como exportWav; MP4 vertical 1080×1920 a 30 fps (H.264 + AAC 192 kbps con Media Foundation), 3 a 90 s, entrada y salida de 0.5 s y −14 LUFS. `pickPhoto()` → `{ path, name }` o `null`.

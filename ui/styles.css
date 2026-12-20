@@ -149,6 +149,25 @@ svg{display:block}
 .loopr{position:absolute;top:0;bottom:0;background:rgba(255,180,94,.05);border-left:1.5px dashed rgba(224,100,74,.8);border-right:1.5px dashed rgba(224,100,74,.8)}
 .loopr[hidden]{display:none}
 .ph{position:absolute;left:0;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff1da;box-shadow:0 0 0 1px rgba(0,0,0,.45);will-change:transform}
+.mvl{position:absolute;top:0;bottom:0;width:0;border-left:1.5px solid #ffb45e}
+.mvl[hidden]{display:none}
+.mvl b{position:absolute;left:6px;top:4px;padding:2px 9px;border-radius:5px;background:#ffb45e;color:#2b0a06;font:700 12.5px/18px var(--rock);white-space:nowrap}
+.mvl.flip b{left:auto;right:6px}
+/* zoom: botones y barra para recorrer la canción */
+.zbar{display:grid;grid-template-columns:var(--hw) 1fr var(--sbw);flex:none;height:22px;background:#1d1511;border-top:1px solid #0b0807}
+.zc{display:flex;justify-content:flex-end;gap:3px;padding:1px 8px 1px 0}
+.zc button{min-width:30px;padding:0 9px;border-radius:5px;color:#d3bd98;font:400 13px/18px var(--med)}
+.zc button:hover:not(:disabled){background:rgba(236,216,184,.1);color:var(--cream)}
+.zc button:disabled{color:#6b5a48;cursor:default}
+.zs{position:relative;min-width:0;overflow:hidden}
+.zs i{display:block;height:1px}
+.zs span{position:absolute;inset:0;padding:0 10px;color:#8d7d68;font-size:12px;line-height:21px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zs.on{overflow-x:scroll}
+.zs.on span{display:none}
+.zs::-webkit-scrollbar{height:20px}
+.zs::-webkit-scrollbar-thumb{min-width:44px;background:#7d5a3a;border:5px solid #1d1511;border-radius:10px}
+.zs::-webkit-scrollbar-thumb:hover{background:#bb7935}
+.zs::-webkit-scrollbar-track{background:#1d1511}
 .trk{display:grid;grid-template-columns:var(--hw) 1fr;flex:none;height:var(--h,72px)}
 .trk.maq{position:sticky;top:0;z-index:4;box-shadow:0 3px 0 #0b0807,0 8px 12px rgba(0,0,0,.45)}   /* la maqueta no se va al bajar */
 .th{display:grid;grid-template-columns:16px minmax(0,1fr) 54px 29px;align-items:center;column-gap:10px;padding:0 12px 0 10px;background:linear-gradient(180deg,#33251c,#271b14);cursor:default}
@@ -195,7 +214,10 @@ svg{display:block}
 .clip{position:absolute;top:0;bottom:0;border-radius:3px;overflow:hidden;background:var(--b);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 -2px 0 rgba(0,0,0,.2);cursor:pointer}
 .clip:hover{filter:brightness(1.05)}
 .clip.s:after{content:"";position:absolute;inset:0;border:2px solid #fff1da;border-radius:3px;pointer-events:none}
-.clip canvas{position:absolute;left:8px;top:21px;width:calc(100% - 16px);height:calc(100% - 26px);pointer-events:none}
+.clip canvas{position:absolute;left:0;top:21px;width:100%;height:calc(100% - 26px);pointer-events:none}   /* sin margen: la onda cae exacta bajo la regla */
+.clip[hidden]{display:none}
+.trk.mine:not(.dr) .clip{cursor:grab;touch-action:none}
+.trk.mine .clip.mv{cursor:grabbing;filter:brightness(1.12)}
 .tags{position:absolute;left:0;top:0;z-index:1;display:flex;gap:3px;max-width:100%}
 .clip .cn,.clip .tk{height:20px;padding:0 9px;border-radius:3px 0 8px 0;background:var(--w);color:var(--lc);font:400 12.5px/20px var(--med);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .clip .cn{min-width:0}

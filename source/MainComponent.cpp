@@ -170,7 +170,7 @@ MainComponent::Browser::Options MainComponent::createBrowserOptions()
         .withNativeFunction ("importOriginals", [&s] (const Args&, Completion done) { s.importOriginals (std::move (done)); })
         .withNativeFunction ("getPeaks", [&s] (const Args& a, Completion done)
         {
-            s.getPeaks (argAt (a, 0).toString(), (int) argAt (a, 1), std::move (done));
+            s.getPeaks (argAt (a, 0).toString(), (int) argAt (a, 1), (double) argAt (a, 2), (double) argAt (a, 3), std::move (done));
         })
         .withNativeFunction ("setInput", [&s] (const Args& a, Completion done) { done (s.setInput (argAt (a, 0).toString())); })
         .withNativeFunction ("getOutputs", [&s] (const Args&, Completion done) { done (s.getOutputs()); })
@@ -233,6 +233,8 @@ MainComponent::Browser::Options MainComponent::createBrowserOptions()
         .withNativeFunction ("selectTake", [&s] (const Args& a, Completion done) { done (s.selectTake (argAt (a, 0).toString())); })
         .withNativeFunction ("removeClip", [&s, assistant, busyError] (const Args& a, Completion done)
             { if (assistant->isBusy()) done (busyError()); else done (s.removeClip (argAt (a, 0).toString())); })
+        .withNativeFunction ("moveClip", [&s, assistant, busyError] (const Args& a, Completion done)
+            { if (assistant->isBusy()) done (busyError()); else done (s.moveClip (argAt (a, 0).toString(), (double) argAt (a, 1))); })
         .withNativeFunction ("listBackups", [&s] (const Args& a, Completion done) { done (s.listBackups (argAt (a, 0).toString())); })
         .withNativeFunction ("restoreBackup", [&s, assistant, busyError] (const Args& a, Completion done)
             { if (assistant->isBusy()) done (busyError()); else done (s.restoreBackup (argAt (a, 0).toString(), argAt (a, 1).toString())); })

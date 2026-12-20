@@ -108,13 +108,15 @@ public:
     /** Plays this take and mutes the takes it overlaps on its track. Returns state. */
     juce::var selectTake (const juce::String& clipId);
     juce::var removeClip (const juce::String& clipId);
+    juce::var moveClip (const juce::String& clipId, double seconds);
     /** Copies of sesion.tracktionedit in <project>/respaldos, newest first: [{ file, modified }]. */
     juce::var listBackups (const juce::String& project);
     /** Puts a backup back (after backing up the current file). Returns { list, state } or { error }. */
     juce::var restoreBackup (const juce::String& project, const juce::String& backupFile);
 
     void importOriginals (std::function<void (juce::var)> done);
-    void getPeaks (const juce::String& clipId, int numPoints, std::function<void (juce::var)> done);
+    void getPeaks (const juce::String& clipId, int numPoints, double from, double seconds,
+                   std::function<void (juce::var)> done);
     void showAudioSettings();
     void exportWav (bool mp3, std::function<void (juce::var)> done);
     /** { start, end, title, subtitle, photo } → vertical MP4 for social apps; done like exportWav. */
