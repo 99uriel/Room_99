@@ -409,6 +409,30 @@ function selectClip(id) {
   if (id) rin.querySelector(`.clip[data-cid="${CSS.escape(id)}"]`)?.classList.add('s');
 }
 
+const askRemoveTrack = (anchor, t, opts) => openMenu(anchor, [
+  { text: `¿Eliminar «${t.name}»? Sus tomas salen de la sesión.` },
+  { label: 'Sí, eliminar', danger: true, onClick: () => call('removeTrack', t.id).then(hooks.applyState) },
+  { label: 'Cancelar' },
+], opts);
+
+// Supr: una grabación tuya se borra al momento (Ctrl+Z la regresa); una pista importada o la batería pregunta antes.
+export function deleteSelected() {
+  const hit = clipById(store.selClip);
+  // con una ventana abierta encima, la tecla no es para las pistas
+  if (!hit || [...document.querySelectorAll('.clipdlg,.menu,#home')].some((e) => e.checkVisibility())) return;
+  const { track, clip } = hit;
+  if (track.kind !== 'mine' || track.drums) {
+    const el = rin.querySelector(`.clip[data-cid="${CSS.escape(clip.id)}"]`);
+    if (el) askRemoveTrack(el, track);
+    return;
+  }
+  call('removeClip', clip.id).then((st) => {
+    if (st.error) { toast(st.error, 'error'); return; }
+    hooks.applyState(st);
+    if (!clipById(clip.id)) toast(`«${clip.name}» borrada · Ctrl+Z la regresa`);
+  });
+}
+
 rin.addEventListener('click', (ev) => {
   const actEl = ev.target.closest('[data-act]');
   const trk = ev.target.closest('.trk');
@@ -471,7 +495,11 @@ rin.addEventListener('contextmenu', (ev) => {
     const cid = clipEl.dataset.cid;
     selectClip(cid);
     hooks.selectTrack(tr.id);
-    openMenu(clipEl, [{ label: 'Limpiar voz…', onClick: () => openCleaner(cid) }], { at: { x: ev.clientX, y: ev.clientY } });
+    openMenu(clipEl, [
+      { label: 'Limpiar voz…', onClick: () => openCleaner(cid) },
+      { sep: true },
+      { label: 'Borrar esta toma', sub: 'Supr', danger: true, onClick: deleteSelected },
+    ], { at: { x: ev.clientX, y: ev.clientY } });
     return;
   }
   const th = ev.target.closest('.th');
@@ -485,11 +513,7 @@ rin.addEventListener('contextmenu', (ev) => {
   openMenu(th, [
     { label: 'Renombrar', onClick: () => startRename(id) },
     { sep: true },
-    { label: 'Eliminar pista…', danger: true, onClick: () => openMenu(th, [
-      { text: `¿Eliminar «${t.name}»? Sus tomas salen de la sesión.` },
-      { label: 'Sí, eliminar', danger: true, onClick: () => call('removeTrack', id).then(hooks.applyState) },
-      { label: 'Cancelar' },
-    ], { at }) },
+    { label: 'Eliminar pista…', danger: true, onClick: () => askRemoveTrack(th, t, { at }) },
   ], { at });
 });
 

@@ -860,14 +860,15 @@ juce::var Session::deviceToVar() const
         auto sr = d->getCurrentSampleRate();
         auto latency = sr > 0 ? 1000.0 * (d->getInputLatencyInSamples() + d->getOutputLatencyInSamples()) / sr : 0.0;
 
-        return makeObject ({ { "name",       d->getName() },
+        return makeObject ({ { "name",       d->getName() },   // with WASAPI, the output's name
+                             { "input",      adm.getAudioDeviceSetup().inputDeviceName },
                              { "type",       d->getTypeName() },
                              { "sampleRate", sr },
                              { "bufferSize", d->getCurrentBufferSizeSamples() },
                              { "latencyMs",  std::round (latency * 10.0) / 10.0 } });
     }
 
-    return makeObject ({ { "name", "" }, { "type", "" }, { "sampleRate", 0 }, { "bufferSize", 0 }, { "latencyMs", 0 } });
+    return makeObject ({ { "name", "" }, { "input", "" }, { "type", "" }, { "sampleRate", 0 }, { "bufferSize", 0 }, { "latencyMs", 0 } });
 }
 
 juce::Array<juce::var> Session::inputNames() const
@@ -1839,6 +1840,48 @@ juce::var Session::selectTake (const juce::String& clipId)
         markChanged();
     }
 
+    return getState();
+}
+
+/** Takes a recording out of the song. Its WAV stays in the project folder, so undo can bring it back.
+    If it was silencing other takes of the same part, the newest of them plays again. */
+juce::var Session::removeClip (const juce::String& clipId)
+{
+    te::Clip::Ptr clip (te::findClipForID (*edit, te::EditItemID::fromString (clipId)));
+    auto track = clip != nullptr ? clip->getClipTrack() : nullptr;
+
+    if (track == nullptr || track->state.getProperty (kindProperty, kindMine).toString() != kindMine || ! canChangeStructure())
+        return getState();
+
+    if (isRecording())
+    {
+        toast (text ("Termina de grabar antes de borrar una toma."));
+        return getState();
+    }
+
+    std::vector<te::Clip*> silenced;
+
+    if (! clip->isMuted())
+        for (auto other : track->getClips())
+            if (other != clip.get() && other->isMuted() && takesOverlap (*other, *clip))
+                silenced.push_back (other);
+
+    std::sort (silenced.begin(), silenced.end(),
+               [] (auto a, auto b) { return a->itemID.getRawID() > b->itemID.getRawID(); });   // newest first
+
+    edit->getUndoManager().beginNewTransaction();
+    clip->removeFromParent();
+
+    for (auto take : silenced)
+    {
+        auto clips = track->getClips();
+
+        if (std::none_of (clips.begin(), clips.end(),
+                          [take] (auto c) { return c != take && ! c->isMuted() && takesOverlap (*c, *take); }))
+            take->setMuted (false);
+    }
+
+    markChanged();
     return getState();
 }
 

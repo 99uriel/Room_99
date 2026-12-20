@@ -80,7 +80,7 @@ State = {
   inputs: string[],               // entradas en español, ej. "Entrada 1", "Entradas 1 + 2"; setInput acepta este nombre o el del dispositivo
   currentInput: string,
   singMode: boolean,
-  device: { name, type, sampleRate, bufferSize, latencyMs }
+  device: { name, input, type, sampleRate, bufferSize, latencyMs }   // name = salida, input = micrófono o mixer
 }
 Transport = { playing, recording, position, looping, loopStart, loopEnd }
 Track = {
@@ -118,6 +118,7 @@ Los VST3 usan `"vst3:<identificador>"` tal como los devuelve `getAvailablePedals
 - Metrónomo: `setMetronome({ mode: "off"|"rec"|"always", bpm, countIn: 0|1|2 })` → estado. En el estado: `metronome { mode, bpm, beats, countIn }`. La cuenta suena aunque el metrónomo esté apagado.
 - Original: `setOriginal({ pitch: -6..6, speed: 0.5..1 })` → estado; se aplica a todas las pistas originales (Signalsmith Stretch). En el estado: `original { pitch, speed }`, leído de los clips.
 - Tomas: cada clip trae `muted`. Una toma nueva silencia las que tapa en su pista; `selectTake(clipId)` → estado deja sonar esa y silencia las que se le enciman.
+- Borrar una toma (tecla Supr): `removeClip(clipId)` → estado. Solo pistas `mine`; el WAV se queda en la carpeta y `undo()` la regresa. Si tapaba otras tomas, vuelve a sonar la más nueva.
 - Respaldos: copia de `sesion.tracktionedit` en `respaldos/` al abrir y cada 10 min (las últimas 20). `listBackups(project)` → `[{ file, modified }]`; `restoreBackup(project, file)` → `{ list, state }` o `{ error }`.
 - Exportar: `exportWav("wav"|"mp3")`; MP3 a 320 kbps con el codificador de Windows (Media Foundation).
 - Clip para redes: `exportClip({ start, end, title, subtitle, photo })` → como exportWav; MP4 vertical 1080×1920 a 30 fps (H.264 + AAC 192 kbps con Media Foundation), 3 a 90 s, entrada y salida de 0.5 s y −14 LUFS. `pickPhoto()` → `{ path, name }` o `null`.

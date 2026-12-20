@@ -44,7 +44,7 @@ function judge() {
   let kind, title, text;
   if (peak < -50) {
     kind = 'bad'; title = 'No llega sonido';
-    text = 'Revisa que el cable esté conectado, que el canal de la mixer esté subido y que en Room 99 esté elegida la entrada correcta (arriba, en «Entrada»).';
+    text = 'Revisa el botón de mute del micrófono, que el cable esté conectado, que el canal de la mixer esté subido y que en Room 99 esté elegida la entrada correcta (arriba, en «Input»).';
   } else if (peak >= -1) {
     kind = 'bad'; title = 'Se está saturando';
     text = 'Baja la perilla GAIN de ese canal en la mixer, más o menos un cuarto de vuelta, y vuelve a probar. Lo saturado ya no se puede arreglar después.';
@@ -81,7 +81,7 @@ function render() {
         : '<p class="lintro">Son 13 segundos: 3 en silencio y 10 tocando fuerte. Al final te digo si subir o bajar la perilla <b>GAIN</b> del canal en tu mixer.</p>';
   dlg.innerHTML = `<div class="clipbox lbox">
     <h4>Prueba de nivel</h4>
-    <p class="msub">Entrada: ${esc(input)}</p>
+    <p class="msub">Input: ${esc(input)}${store.state?.device?.input ? ' · ' + esc(store.state.device.input) : ''}</p>
     <div class="lmeter"><div class="lzone"></div><div class="lbar" id="lBar"></div><i id="lPeak"></i></div>
     <div class="lscale"><span>${MINUS}60</span><span>${MINUS}24</span><span class="z">${MINUS}12 · zona buena · ${MINUS}6</span><span>0</span></div>
     ${step}

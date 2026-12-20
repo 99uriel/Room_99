@@ -107,6 +107,7 @@ public:
                              double startSeconds = -1.0);
     /** Plays this take and mutes the takes it overlaps on its track. Returns state. */
     juce::var selectTake (const juce::String& clipId);
+    juce::var removeClip (const juce::String& clipId);
     /** Copies of sesion.tracktionedit in <project>/respaldos, newest first: [{ file, modified }]. */
     juce::var listBackups (const juce::String& project);
     /** Puts a backup back (after backing up the current file). Returns { list, state } or { error }. */

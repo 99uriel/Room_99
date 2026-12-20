@@ -84,7 +84,7 @@ function renderTop() {
   setText(el.sessName, st.session?.name || 'Sesión sin nombre');
   el.sessName.title = st.session?.folder || '';
   el.inputChip.classList.toggle('none', !st.currentInput);
-  el.inputChip.title = `${st.currentInput ? 'Input: ' + st.currentInput : 'No se detectó ninguna entrada de audio'}${d.name ? ' · ' + d.name : ''}\nToca para cambiarla o hacer la prueba de nivel`;
+  el.inputChip.title = `${st.currentInput ? 'Input: ' + st.currentInput : 'No se detectó ninguna entrada de audio'}${d.input ? ' · ' + d.input : ''}\n${st.currentInput ? INPUT_TEXT[heard] + '\n' : ''}Toca para cambiarla o hacer la prueba de nivel`;
   el.reelOut.classList.toggle('none', !d.name);
   el.reelOut.title = `${d.name ? 'Output: ' + d.name : 'No se detectó ninguna salida de audio'}\nToca para cambiarla`;
   el.singTg.classList.toggle('on', !!st.singMode);
@@ -92,9 +92,29 @@ function renderTop() {
 }
 // "Mixer USB · 48 kHz"
 function deviceText(d = {}) {
-  const sr = +d.sampleRate;
-  return d.name ? `${d.name}${sr ? ' · ' + (sr / 1000).toFixed(1).replace(/\.0$/, '') + ' kHz' : ''}` : 'Sin dispositivo de audio';
+  const sr = +d.sampleRate, name = d.input || d.name;
+  return name ? `${name}${sr ? ' · ' + (sr / 1000).toFixed(1).replace(/\.0$/, '') + ' kHz' : ''}` : 'Sin dispositivo de audio';
 }
+
+// ¿Está activa la entrada? Un micrófono encendido siempre deja un poco de ruido, aunque nadie cante;
+// −90 dB o menos durante 1.5 s es un mute, un cable suelto o el canal abajo.
+const INPUT_TEXT = {
+  '': 'Escuchando…',
+  live: 'Activa: está llegando sonido.',
+  mute: 'No llega nada de sonido. Revisa el botón de mute del micrófono, el cable o el volumen del canal en la mixer.',
+};
+let heard = '', heardAt = performance.now(), inputLine = null;
+on('tick', (t) => {
+  const now = performance.now();
+  if (t.inputDb > -90) heardAt = now;
+  const s = !store.state?.currentInput ? '' : t.inputDb > -90 ? 'live' : now - heardAt > 1500 ? 'mute' : heard;
+  if (s === heard) return;
+  heard = s;
+  el.inputChip.classList.toggle('live', s === 'live');
+  el.inputChip.classList.toggle('mute', s === 'mute');
+  if (inputLine) inputLine.textContent = INPUT_TEXT[s];
+  if (store.state) renderTop();
+});
 
 el.inputChip.addEventListener('click', () => {
   if (menuIsFor(el.inputChip)) { closeMenu(); return; }
@@ -106,7 +126,8 @@ el.inputChip.addEventListener('click', () => {
     items.push({ label: name, checked: name === st.currentInput, onClick: () => call('setInput', name).then(applyState) });
   }
   items.push({ sep: true }, { text: deviceText(st.device) }, { label: 'Prueba de nivel…', onClick: openLevelTest }, audioItem());
-  openMenu(el.inputChip, items);
+  if (st.currentInput) items.splice(1, 0, { text: INPUT_TEXT[heard] }, { sep: true });
+  inputLine = st.currentInput ? openMenu(el.inputChip, items).querySelector('.mt') : void openMenu(el.inputChip, items);
 });
 const audioItem = () => {
   const ms = store.state.device?.latencyMs;
@@ -197,6 +218,7 @@ function record() {
     toast('Arma una pista primero: el círculo rojo junto a su nombre.', 'error');
     return;
   }
+  if (!store.tick.recording && heard === 'mute') toast('Ojo: no está llegando sonido por Input. Revisa el mute del micrófono, el cable o la mixer.', 'error');
   tr('record');
 }
 function toggleLoop() {
@@ -270,7 +292,7 @@ function meters(now) {
 const P = { tenths: null, playing: null, recording: null, looping: null, status: null, side: null };
 const statusOf = (t) => (t.recording ? ['Grabando', 'rec'] : t.playing ? ['Sonando', ''] : ['Detenido', 'stop']);
 // la segunda línea: qué pista se graba, o cuánto dura la canción
-const sideOf = (t) => (t.recording && store.state.tracks.find((x) => x.armed)?.name) || (store.state.currentInput ? 'de ' + fmtTime(store.state.length) : 'sin entrada de audio');
+const sideOf = (t) => (t.recording && heard === 'mute' && 'Input sin sonido') || (t.recording && store.state.tracks.find((x) => x.armed)?.name) || (store.state.currentInput ? 'de ' + fmtTime(store.state.length) : 'sin entrada de audio');
 // force: después de reconstruir las pistas o cambiar de tamaño (vuelve a colocar cabezal, bucle y toma)
 function paint(force, now = performance.now()) {
   const t = store.tick;
@@ -349,6 +371,7 @@ addEventListener('keydown', (e) => {
     case 'r': case 'R': e.preventDefault(); if (!e.repeat) record(); break;
     case 'Home': case 'Enter': e.preventDefault(); if (!e.repeat) toStart(); break;
     case 'l': case 'L': e.preventDefault(); if (!e.repeat) toggleLoop(); break;
+    case 'Delete': e.preventDefault(); if (!e.repeat) TL.deleteSelected(); break;
     case 'Escape': closeMenu(); break;
     default:
   }

@@ -113,7 +113,7 @@ export function createMock(emit) {
     metronome: { mode: 'rec', bpm: 92, beats: 4, countIn: 1 },
     original: { pitch: 0, speed: 1 },
     master: { on: false, preset: 'natural', bass: 0, mid: 0, treble: 0, glue: 0.2, width: 1, target: -14, gain: 0, calibrated: false },
-    device: { name: demo.has('sinaudio') ? '' : 'Mixer USB', type: 'ASIO', sampleRate: 48000, bufferSize: 128, latencyMs: 9.8 },
+    device: { name: demo.has('sinaudio') ? '' : 'Mixer USB', input: 'Micrófono (U-120)', type: 'ASIO', sampleRate: 48000, bufferSize: 128, latencyMs: 9.8 },
   };
   const available = AVAILABLE.slice();
 
@@ -348,6 +348,13 @@ export function createMock(emit) {
       }
       return st;
     },
+    removeClip(id) {
+      const t = st.tracks.find((x) => x.clips.some((c) => c.id === id)), c = t.clips.find((x) => x.id === id);
+      t.clips = t.clips.filter((x) => x !== c);
+      const back = t.clips.filter((o) => o.muted && Math.min(o.start + o.length, c.start + c.length) - Math.max(o.start, c.start) > 0.05).pop();
+      if (back) back.muted = false;
+      return st;
+    },
     listBackups: () => [0.1, 0.4, 3, 26].map((h) => ({ file: 'sesion ' + h + '.tracktionedit', modified: Date.now() - h * H })),
     restoreBackup: () => ({ list: api.listBackups(), state: st }),
     pickPhoto: () => ({ path: 'C:\\Users\\pc\\Pictures\\yo.jpg', name: 'yo.jpg' }),
@@ -378,7 +385,7 @@ export function createMock(emit) {
       }
     }
     const voice = clamp(0.55 + 0.5 * Math.sin(clock * 1.7) * Math.sin(clock * 0.37 + 1) + (Math.random() - 0.5) * 0.18, 0, 1);
-    inLvl = -62 + 54 * voice;
+    inLvl = demo.has('mudo') ? -100 : -62 + 54 * voice;
     if (T.playing) {
       const base = -13 + 5 * Math.sin(clock * 2.3) * Math.sin(clock * 0.7) + (Math.random() - 0.5) * 4;
       oL = Math.min(-0.5, base + 1.2 * Math.sin(clock * 5));

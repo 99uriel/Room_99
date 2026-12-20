@@ -86,6 +86,11 @@ svg{display:block}
 .ring .mid{stroke:#ffb45e}
 .ring .h.on{stroke:#e0442a}
 .reel em{position:absolute;left:8px;bottom:0;font:400 13.5px var(--cooper);color:#d3bd98}
+/* foquito de Input: verde = llega sonido; apagado y tachado = silencio total (mute, cable, canal abajo).
+   Sin foco rojo: rojo redondo ya quiere decir "armada para grabar" */
+.reel em i{display:inline-block;width:8px;height:8px;margin-right:5px;border-radius:50%;background:#3a2a20;vertical-align:1px}
+#inputChip.live em i{background:#a8e07c;box-shadow:0 0 7px #8fd45c}
+#inputChip.mute em{color:#f0745a;text-decoration:line-through 2px}
 #inputChip:hover em{color:#ffb45e}
 #inputChip.none em,#reelOut.none em{color:#f0745a}
 
