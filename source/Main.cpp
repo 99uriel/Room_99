@@ -1,14 +1,35 @@
 #include "MainComponent.h"
 #include "BuildPaths.h"
+#include <windows.h>
 
 class Room99Application  : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override       { return JUCE_APPLICATION_NAME_STRING; }
     const juce::String getApplicationVersion() override    { return JUCE_APPLICATION_VERSION_STRING; }
-    // VST3 scanning runs in a second copy of this exe (so a crashing plugin can't take the app down),
-    // which needs more than one instance to be allowed.
-    bool moreThanOneInstanceAllowed() override             { return true; }
+
+    /** Two copies would have the same project open and save over each other: the second one only brings
+        the first to the front and quits. Except for VST3 scanning, which runs in a second copy of this
+        exe (so a crashing plugin can't take the app down). */
+    bool moreThanOneInstanceAllowed() override
+    {
+        if (getCommandLineParameters().contains ("--PluginScan:"))
+            return true;
+
+        AllowSetForegroundWindow (ASFW_ANY);   // or Windows won't let the first copy come to the front
+        return false;
+    }
+
+    void anotherInstanceStarted (const juce::String&) override
+    {
+        juce::Logger::writeToLog ("Second copy refused");
+
+        if (mainWindow != nullptr)
+        {
+            mainWindow->setMinimised (false);
+            mainWindow->toFront (true);
+        }
+    }
 
     void initialise (const juce::String& commandLine) override
     {
