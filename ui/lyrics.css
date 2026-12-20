@@ -1,95 +1,82 @@
-/* Room 99 · Letra y acordes (ui/lyrics.js). Ver docs/LETRA.md */
-.lyr-host{position:relative}
-.lyr{position:absolute;top:0;right:0;bottom:0;z-index:8;width:var(--lyr-w,460px);max-width:calc(100% - 120px);display:flex;flex-direction:column;
-  background:var(--night);border-left:1px solid #3a2b22;box-shadow:-14px 0 30px rgba(0,0,0,.55);
-  transform:translateX(calc(100% + 40px));visibility:hidden;transition:transform .2s ease,visibility 0s .2s}
-.lyr.open{transform:none;visibility:visible;transition:transform .2s ease}
-.lyr.rs{transition:none}
+/* Room 99 · Letra y acordes: el cuaderno (ui/lyrics.js). Ver docs/LETRA.md.
+   Todo mide múltiplos de --u (un renglón), así el texto cae siempre sobre las líneas de la hoja. */
+.lyr{--ink:#4a2c1d;--wine:#59150E;--chord:#8f4f14;--rule:rgba(106,117,104,.3);
+  display:none;position:relative;grid-column:2;grid-row:2/4;z-index:8;min-width:0;padding:10px 16px 12px 24px;background:#140d0a}
+.nb .lyr{display:flex}
 .lyr button:disabled{opacity:.4;cursor:default}
-.lyr-grip{position:absolute;left:-5px;top:0;bottom:0;width:10px;cursor:ew-resize;z-index:3}
-.lyr-grip:after{content:"";position:absolute;left:3px;top:50%;width:4px;height:46px;margin-top:-23px;border-radius:2px;background:#6b513d;opacity:0;transition:opacity .12s}
+.lyr-grip{position:absolute;left:0;top:0;bottom:0;width:12px;cursor:ew-resize;z-index:3}
+.lyr-grip:after{content:"";position:absolute;left:2px;top:50%;width:4px;height:46px;margin-top:-23px;border-radius:2px;background:#6b513d;opacity:0;transition:opacity .12s}
 .lyr-grip:hover:after,.lyr.rs .lyr-grip:after{opacity:1}
+.lyr-rings{position:absolute;left:10px;top:24px;bottom:26px;width:30px;z-index:2;pointer-events:none;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='30'%3E%3ClinearGradient id='g' x2='0' y2='1'%3E%3Cstop stop-color='%23f3ede0'/%3E%3Cstop offset='.6' stop-color='%238f877b'/%3E%3Cstop offset='1' stop-color='%235c554c'/%3E%3C/linearGradient%3E%3Crect y='12' width='30' height='9' rx='4.5' fill='%23000' opacity='.28'/%3E%3Crect y='10' width='30' height='9' rx='4.5' fill='url(%23g)'/%3E%3C/svg%3E") 0 0/30px 30px round}
+.lyr-page{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;border-radius:6px 12px 12px 6px;background:#f0e0c2;color:var(--ink);
+  box-shadow:5px 5px 0 -1px #d3bd98,9px 10px 18px rgba(0,0,0,.6)}
+.lyr-page:before{content:"";position:absolute;left:38px;top:0;bottom:0;width:1.5px;background:rgba(196,71,47,.5);pointer-events:none;z-index:1}
 
-/* encabezado */
-.lyr-h{flex:none;display:flex;align-items:center;gap:12px;height:52px;padding:0 10px 0 18px;background:var(--oil);border-bottom:1px solid #120d0a}
-.lyr-tt{flex:1;min-width:0}
-.lyr-tt small{display:block;font:700 9.5px var(--rock);letter-spacing:1.8px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lyr-tt b{display:block;font:400 17px var(--cooper);color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lyr-seg{flex:none;display:flex;padding:3px;border-radius:11px;background:#16110e;border:1px solid #2e231c}
-.lyr-seg button{height:26px;padding:0 13px;border-radius:8px;font:400 13px var(--med);color:var(--mu);white-space:nowrap}
-.lyr-seg button:hover{color:var(--tx)}
-.lyr-seg button.on{background:var(--ochre);color:var(--heath)}
-.lyr-seg.sm button{height:24px;padding:0 11px;font-size:12.5px}
-.lyr-x{flex:none;width:30px;height:30px;border-radius:9px;font:400 21px/1 var(--book);color:var(--mu)}
-.lyr-x:hover{background:#33251d;color:var(--tx)}
-
-/* herramientas */
-.lyr-tools{flex:none;display:none;flex-wrap:wrap;align-items:center;gap:8px;padding:9px 14px;background:#120e0c;border-bottom:1px solid #1f1712}
+/* herramientas, impresas en la hoja */
+.lyr-h{flex:none;display:flex;align-items:center;gap:8px;height:54px;padding:4px 12px 0 52px;border-bottom:1px solid var(--rule)}
+.lyr-h>b{flex:1;min-width:0;font:400 24px var(--cooper);color:var(--wine);white-space:nowrap;overflow:hidden}
+.lyr-tv,.lyr-te{display:none;gap:6px}
 .lyr.m-ver .lyr-tv,.lyr.m-edit .lyr-te{display:flex}
-.lyr .lg{display:inline-flex;align-items:center;flex:none;height:30px;border-radius:15px;background:#1b1411;border:1px solid #33251d;color:var(--tx);overflow:hidden}
-.lyr .lg button{height:100%;min-width:30px;padding:0 9px;font:700 12px var(--rock);color:var(--cream)}
-.lyr .lg button:hover{background:#33251d}
-.lyr .lg small{padding:0 2px 0 11px;font:700 9px var(--rock);letter-spacing:1.4px;color:var(--mu)}
-.lyr .lg .lv{min-width:32px;padding:0 3px;text-align:center;font:700 12.5px var(--rock);color:#dc9a53;white-space:nowrap}
-.lyr button.lg{padding:0 13px;font:400 12.5px var(--med);color:var(--tx);white-space:nowrap}
-.lyr button.lg:hover{border-color:#4d3b2e}
-.lyr .lg button.lt{font:400 12.5px var(--med);padding:0 11px}
-.lyr button.lg.on,.lyr .lg button.on{background:var(--ochre);color:var(--heath)}
+.lyr-h button,.lyr-tools button,.lyr-pend button{height:30px;padding:0 11px;border-radius:8px;background:rgba(89,21,14,.11);color:var(--wine);font:400 14px var(--med);white-space:nowrap}
+.lyr-h button:hover,.lyr-tools button:hover,.lyr-pend button:hover{background:rgba(89,21,14,.2)}
+.lyr-h button.on,.lyr-tools button.on,.lyr-pend .pri{background:var(--wine);color:#f6e6c8}
+.lyr-h [data-a="chords"].on{background:rgba(89,21,14,.11);color:var(--wine)}
+.lyr-h [data-a="chords"]:not(.on){opacity:.55;text-decoration:line-through}
+.lyr-h .lyr-x{width:26px;padding:0;background:none;font:400 21px/1 var(--book);color:#8a6a4c}
+.lyr-tools{flex:none;display:none;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px 8px 52px;border-bottom:1px solid var(--rule)}
+.lyr.m-ver.tune .lyr-tune,.lyr.m-ver.auto .lyr-speed,.lyr.m-edit .lyr-face{display:flex}
+.lyr .lg{display:inline-flex;align-items:center;gap:4px;margin-right:8px}
+.lyr .lg small{margin-right:3px;font:400 13.5px var(--book);color:#6b4a33}
+.lyr .lg .lv{min-width:30px;text-align:center;font:700 14px var(--rock);color:var(--wine);white-space:nowrap}
 .lyr.f-text [data-a="undo"]{display:none}
-
-/* transporte sin guardar */
-.lyr-pend{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 14px;background:var(--heath);color:#f0d2b0;font:400 13px var(--med)}
+.lyr-pend{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px 8px 52px;background:rgba(222,148,62,.35);font:400 14px var(--med);color:var(--wine)}
 .lyr-pend[hidden]{display:none}
 .lyr-pend span{margin-right:auto}
-.lyr-pend button{height:26px;padding:0 11px;border-radius:8px;border:1px solid rgba(240,184,120,.45);font:400 12.5px var(--med);color:#f0d2b0}
-.lyr-pend button.pri{background:var(--ochre);border-color:var(--ochre);color:var(--heath)}
 
-/* letra */
+/* la hoja: las líneas se mueven con la letra (attachment local) */
 .lyr-body{position:relative;flex:1;min-height:0;display:flex}
-.lyr-sheet{flex:1;min-width:0;overflow-y:auto;padding:16px 22px 40vh;font:400 var(--lyr-fs,26px)/1.22 var(--book);color:var(--tx);
-  scrollbar-width:thin;scrollbar-color:#4d3b2e transparent}
-.lyr-sheet::-webkit-scrollbar{width:8px}
-.lyr-sheet::-webkit-scrollbar-thumb{background:#4d3b2e;border-radius:4px}
-.lyr .ll{padding:0 0 .3em 1em;text-indent:-1em}
-.lyr .ll.gap{height:.6em;padding:0}
-.lyr .ll.ch,.lyr .lh.ch{margin-left:-12px;padding-left:calc(1em + 12px);box-shadow:inset 3px 0 0 rgba(187,121,53,.55)}
-.lyr .lh.ch{padding-left:12px}
+.lyr-sheet,.lyr-ta{--y:calc(var(--u)*.5);flex:1;min-width:0;overflow-y:auto;padding:var(--y) 14px 40vh 52px;
+  background:linear-gradient(transparent calc(100% - 1px),var(--rule) 0) 0 calc(var(--y) - var(--u)*.06)/100% var(--u) local;
+  scrollbar-width:thin;scrollbar-color:#b99a6c transparent}
+.lyr-sheet{font:400 var(--lyr-fs,22px)/var(--u) var(--cooper)}
+.lyr .ll{padding-left:1em;text-indent:-1em;min-height:var(--u)}
+.lyr .ll.gap{height:var(--u);padding:0}
 .lyr .lw{white-space:nowrap}
 .lyr .lp.k{display:inline-block;text-indent:0}
-.lyr .lc{display:block;font:700 .72em/1.15 var(--rock);color:#dc9a53;padding-right:.4em;white-space:nowrap;text-indent:0}
-.lyr .ll.co{display:flex;flex-wrap:wrap;align-items:baseline;gap:.15em .95em;padding-left:0;text-indent:0}
+.lyr .lc{display:block;height:var(--u);padding-right:.4em;font:400 .7em/calc(var(--u)*1.3) var(--med);color:var(--chord);white-space:nowrap;text-indent:0}
+.lyr .ll.co{display:flex;flex-wrap:wrap;gap:0 1.1em;padding-left:0;text-indent:0}
 .lyr .ll.co .lc{padding:0;font-size:.8em}
-.lyr .lx{font:400 .6em var(--book);font-style:normal;color:var(--mu)}
-.lyr .lh{padding:.55em 0 .4em}
-.lyr .lh span{display:inline-block;padding:3px 11px;border-radius:10px;background:#261B15;color:#e0b070;font:400 max(13px,.56em) var(--cooper)}
-.lyr .lnote{padding:.2em 0 .5em;font:italic max(13px,.6em) var(--book);color:var(--mu)}
-.lyr-empty{margin-top:30px;text-align:center;color:var(--mu);font-size:14px;line-height:1.5}
-.lyr-empty b{display:block;margin-bottom:6px;font:400 19px var(--cooper);color:var(--tx)}
-.lyr-empty em{font-style:normal;color:#dc9a53}
+.lyr .lx{font:400 .7em/calc(var(--u)*1.3) var(--book);height:var(--u);color:#7a5a40}
+.lyr .lh{height:var(--u);overflow:hidden;font-size:.8em;color:#a3601f;white-space:nowrap;text-overflow:ellipsis}
+.lyr .lnote{font:italic 400 .7em/var(--u) var(--book);color:#7a5a40}
+.lyr.m-ver.noch .lc,.lyr.m-ver.noch .ll.co{display:none}
+.lyr-empty{margin:40px 30px 0 0;text-align:center;font:400 15px/1.5 var(--book);color:#6b4a33}
+.lyr-empty b{display:block;margin-bottom:6px;font:400 21px var(--cooper);color:var(--wine)}
+.lyr-empty em{font-style:normal;color:#8f2516}
 
 /* editar sobre la letra */
 .lyr.m-edit .lyr-sheet{cursor:text}
 .lyr.m-edit .lc{cursor:grab;border-radius:5px}
-.lyr.m-edit .lc:hover{background:#33251d}
+.lyr.m-edit .lc:hover{background:rgba(222,148,62,.4)}
 .lyr .lc.drag{opacity:.3}
-.lyr-mark{position:absolute;left:0;top:0;width:2px;border-radius:1px;background:#dc9a53;pointer-events:none}
-.lyr-mark:before{content:"";position:absolute;left:-4px;top:-2px;width:10px;height:10px;border-radius:50%;background:#dc9a53}
+.lyr-mark{position:absolute;left:0;top:0;width:2px;border-radius:1px;background:var(--rec);pointer-events:none}
+.lyr-mark:before{content:"";position:absolute;left:-4px;top:-2px;width:10px;height:10px;border-radius:50%;background:var(--rec)}
 .lyr-mark[hidden]{display:none}
 .lyr-ghost{position:fixed;left:0;top:0;z-index:95;pointer-events:none;padding:2px 9px;border-radius:7px;background:var(--ochre);color:var(--heath);font:700 16px var(--rock);box-shadow:0 6px 14px rgba(0,0,0,.5)}
 
 /* editar texto */
-.lyr-ta{display:none;flex:1;min-width:0;resize:none;border:0;outline:none;padding:16px 20px;background:#0f0b09;color:var(--tx);
-  font:400 16px/1.6 var(--book);user-select:text;-webkit-user-select:text;scrollbar-width:thin;scrollbar-color:#4d3b2e transparent}
-.lyr-ta::placeholder{color:#6e665c}
+.lyr-ta{--u:26px;display:none;resize:none;border:0;outline:none;background-color:transparent;color:var(--ink);font:400 16.5px/var(--u) var(--book);user-select:text;-webkit-user-select:text}
+.lyr-ta::placeholder{color:#8a6a4c}
 .lyr.m-edit.f-text .lyr-ta{display:block}
 .lyr.m-edit.f-text .lyr-sheet{display:none}
-.lyr-dock{display:none;flex:none;flex-wrap:wrap;gap:6px;padding:10px 14px;border-top:1px solid #1f1712;background:#120e0c}
+.lyr-dock{display:none;flex:none;flex-wrap:wrap;gap:6px;padding:10px 12px 10px 52px;border-top:1px solid var(--rule)}
 .lyr.m-edit.f-text .lyr-dock{display:flex}
-.lyr-ch{height:30px;min-width:42px;padding:0 10px;border-radius:9px;background:#261B15;border:1px solid #47362a;font:700 13.5px var(--rock);color:#dc9a53}
-.lyr-ch:hover{border-color:var(--ochre)}
-.lyr-in{flex:1;min-width:120px;height:30px;padding:0 10px;border-radius:9px;border:1px solid #47362a;background:var(--night);color:var(--tx);font:700 13px var(--rock);outline:none;user-select:text}
-.lyr-in:focus{border-color:var(--ochre)}
-.lyr-hint{flex:none;padding:8px 14px;border-top:1px solid #1a1411;color:var(--mu);font-size:12.5px;line-height:1.35}
+.lyr-ch{height:30px;min-width:42px;padding:0 10px;border-radius:8px;background:rgba(89,21,14,.11);font:400 14px var(--med);color:var(--wine)}
+.lyr-ch:hover{background:rgba(89,21,14,.2)}
+.lyr-in{flex:1;min-width:120px;height:30px;padding:0 10px;border-radius:8px;border:1px solid #c7a878;background:#fbf0da;color:var(--ink);font:400 14px var(--med);outline:none;user-select:text}
+.lyr-in:focus{border-color:var(--wine)}
+.lyr-hint{flex:none;padding:8px 14px 9px 52px;border-top:1px solid var(--rule);color:#6b4a33;font-size:13px;line-height:1.35}
 .lyr-hint:empty{display:none}
 
 /* ventanita de acordes */
@@ -106,7 +93,3 @@
 .lyr-pop .ok{height:32px;padding:0 12px;border-radius:9px;background:var(--willow);color:var(--night);font:400 13px var(--med)}
 .lyr-pop .rm{margin-top:8px;width:100%;height:30px;border-radius:9px;border:1px solid #4d2a20;color:#f08a70;font:400 13px var(--med)}
 .lyr-pop .rm:hover{background:#2a1510}
-
-/* botón "Letra" de la barra superior */
-.lyr-tbtn svg{width:14px;height:14px;color:var(--ochre);flex:none}
-.lyr-tbtn.on{border-color:var(--ochre);color:#f0c48a}

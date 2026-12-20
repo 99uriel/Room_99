@@ -1,23 +1,27 @@
 # Room 99 — Letra y acordes
 
-Panel que se despliega desde la derecha **encima de la zona de pistas** (`.arr`), con la letra de la
-canción y los acordes justo encima de la sílaba donde cambian. Archivos: `ui/lyrics.js`, `ui/lyrics.css`.
+Un cuaderno que abre su propia columna a la derecha, con la letra de la canción y los acordes justo encima
+de la sílaba donde cambian. Archivos: `ui/lyrics.js`, `ui/lyrics.css`. Diseño: `docs/diseno/cinta/13b-cuaderno-al-lado.png`.
 
-## Por qué ahí
+## Cómo se acomoda
 
-- Ocupa solo la zona de pistas: el transporte, el medidor de entrada y la pedalera siguen a la vista
-  mientras cantas o grabas. Las pistas quedan a la izquierda (se ven y se pueden tocar).
-- Encima, sin empujar la línea de tiempo: no hay que tocar `timeline.js` ni re-medir nada.
-- Ancho ajustable arrastrando el borde izquierdo (320 px hasta el ancho de la zona − 160 px;
-  doble clic = 460 px). Abierto/cerrado, ancho, tamaño de letra, Do/Re/Mi, Auto y velocidad
-  se recuerdan en `localStorage` (`room99.letra.ui`).
+- `body.nb` le da una segunda columna a la rejilla de la página: pistas y pedalera se angostan, nada queda tapado.
+  El mueble "Salida" se guarda mientras está abierto (volumen y paneo siguen en el encabezado de la pista).
+  Las pistas se vuelven a medir solas con el `ResizeObserver` de `app.js`.
+- **Se abre solo al empezar a grabar** si la canción ya tiene letra. Si lo cierras a mano, ya no se abre solo
+  hasta que lo vuelvas a abrir o reinicies la app.
+- Se cierra con la pestaña Pistas, la × o la tecla Y.
+- Ancho ajustable arrastrando el borde izquierdo (desde 420 px; doble clic = 590 px). Abierto/cerrado, ancho, tamaño
+  de letra, acordes visibles, Do/Re/Mi, Auto y velocidad se recuerdan en `localStorage` (`room99.letra.ui`).
+- Todo mide múltiplos de un renglón (`--u` = 1.2 × tamaño de letra): por eso el texto cae siempre sobre las líneas.
 
 ## Cómo se usa
 
-- **Ver** (al abrir): letra grande (Franklin Gothic Book, crema sobre Night), acordes en Rockwell bold ocre.
+- **Ver** (al abrir): letra en Cooper Black sobre papel, acordes en Franklin Medium.
   Cada palabra no se parte; los acordes van en piezas *acorde arriba / sílaba abajo*, así que al angostar
-  el panel la línea se parte entre palabras y el acorde no se mueve de su sílaba (sangría colgante en la
-  continuación). Herramientas: `A− A+` (16–48 px), `−1 [tono] +1`, `CAPO − n +`, `Do Re Mi`, `Auto − v +`.
+  el cuaderno la línea se parte entre palabras y el acorde no se mueve de su sílaba (sangría colgante en la
+  continuación). Arriba: `A− A+` (16–48 px), `Acordes` (mostrar u ocultar), `Capo n` (abre capo, tono y Do Re Mi),
+  `Auto` (abre qué tan rápido baja) y `Editar`.
 - **Transportar**: `−1/+1` solo cambia la vista y aparece una barra "Vista +2: Am → Bm · Guardar en la
   letra · Volver". Solo **Guardar** reescribe el texto (y el `{key:}` si existe). Así probar tonos no
   ensucia la letra. Los # o b se eligen por la tonalidad destino (Bbm usa Gb y Db; D usa F#, Bb prestado
@@ -60,10 +64,8 @@ sus2/4, dim, aug, add9, 6/9, /bajo, N.C.) o relleno (`|`, `x2`, `-`).
 
 ```js
 import { initLyrics, openLyrics, setSuggestedChords, reloadLyrics } from './lyrics.js';
-initLyrics({ host, button, shortcut })   // una vez; devuelve { open, setSuggestedChords, reload, flush }
-//   host:     dónde se despliega (por defecto document.querySelector('.arr'))
-//   button:   botón que abre/cierra; si no se pasa, crea "Letra" (.chip.lyr-tbtn) al inicio de .top .r;
-//             pasa null para no tener botón
+initLyrics({ button, shortcut })   // una vez; devuelve { open, setSuggestedChords, reload, flush }
+//   button:   botón que abre/cierra (opcional)
 //   shortcut: tecla, por defecto "t" (no actúa si escribes en un input/textarea, ni con Ctrl/Alt)
 openLyrics(true | false | undefined)     // abrir / cerrar / alternar
 setSuggestedChords(['Am','Dm','Em','F','G','C'], 'Am')   // para ui/key.js; null = volver a la paleta propia
@@ -81,9 +83,9 @@ Funciones puras exportadas (para pruebas): `toChordPro`, `hasChordLines`, `trans
 1. `index.html`, en `<head>` después de `styles.css`:
    `<link rel="stylesheet" href="lyrics.css">`
 2. Botón: es la pestaña "Letra" (`#tabLyrics`) junto a "Pistas"; app.js la pasa con
-   `LYRICS.initLyrics({ button: el.tabLyrics, shortcut: 'y' })`. Sin `button`, crea uno propio.
+   `LYRICS.initLyrics({ button: el.tabLyrics, shortcut: 'y' })`.
 3. `app.js`: `import * as LYRICS from './lyrics.js';` y, después de armar la interfaz, `LYRICS.initLyrics();`
-   (z-index 8 dentro de `.arr`: queda bajo los menús 50, avisos 60 y el Home 90).
+   (es hijo de `body`, z-index 8: queda bajo el asistente 40, los menús 50, avisos 60 y el Home 90).
 4. La tecla `T` no choca con las de app.js (Espacio, R, L, Inicio/Enter, Esc).
 
 ## Contrato: agregar a docs/CONTRATO.md

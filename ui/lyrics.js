@@ -1,6 +1,6 @@
-﻿// Room 99 · Letra y acordes. Panel que se despliega desde la derecha, encima de las pistas.
+// Room 99 · Letra y acordes: el cuaderno. Abre su propia columna a la derecha; pistas y pedales se hacen a un lado.
 // La letra se guarda como texto ChordPro:  [Am]Hoy [F]vuelvo a [C]casa
-// Entrada: initLyrics({ host, button, shortcut }). Ver docs/LETRA.md.
+// Entrada: initLyrics({ button, shortcut }). Ver docs/LETRA.md.
 
 import { call, on } from './bridge.js';
 import { toast } from './kit.js';
@@ -264,35 +264,47 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clean = (v) => String(v).replace(/[[\]{}\r\n]/g, '').trim().slice(0, 16);
 const MINUS = '−';
 
-let ui = { open: false, w: 460, fs: 26, es: false, auto: false, speed: 3, face: 'sheet' };
+const WIDE = 590;
+let ui = { open: false, es: false, auto: false, speed: 3, face: 'sheet' };
 try { Object.assign(ui, JSON.parse(localStorage.getItem(LS_UI) || '{}')); } catch (_) { /* nada */ }
+if (!ui.v) Object.assign(ui, { v: 2, w: WIDE, fs: 22, chords: true, tune: false });   // medidas del cuaderno (antes era un panel)
 const saveUi = () => { try { localStorage.setItem(LS_UI, JSON.stringify(ui)); } catch (_) { /* nada */ } };
 
 const S = {
   text: '', song: parseSong(''), items: new Map(), mode: 'ver', pend: 0,
-  local: false, dirty: false, saveT: 0, undo: [], snap: null, sug: null, sugKey: null, playing: false,
+  local: false, dirty: false, saveT: 0, undo: [], snap: null, sug: null, sugKey: null, playing: false, recording: false, shut: false,
 };
 let P = null, pop = null;
 
 const TEMPLATE = `
 <div class="lyr-grip" title="Arrastra para cambiar el ancho · doble clic: ancho normal"></div>
+<div class="lyr-rings"></div>
+<div class="lyr-page">
 <header class="lyr-h">
-  <div class="lyr-tt"><small data-v="sub">LETRA Y ACORDES</small><b data-v="title">Letra</b></div>
-  <div class="lyr-seg"><button type="button" data-mode="ver">Ver</button><button type="button" data-mode="edit">Editar</button></div>
-  <button type="button" class="lyr-x" data-a="close" title="Cerrar">×</button>
+  <b>Letra</b>
+  <div class="lyr-tv">
+    <button type="button" data-a="fs-" title="Letra más chica">A${MINUS}</button><button type="button" data-a="fs+" title="Letra más grande">A+</button>
+    <button type="button" data-a="chords" title="Mostrar u ocultar los acordes">Acordes</button>
+    <button type="button" data-a="tune" data-v="capo" title="Capo, tono y nombres de los acordes">Capo 0</button>
+    <button type="button" data-a="auto" title="La letra baja sola mientras la canción suena">Auto</button>
+    <button type="button" data-mode="edit">Editar</button>
+  </div>
+  <div class="lyr-te">
+    <button type="button" data-a="paste" title="Pega una canción copiada de una página de acordes">Pegar de internet</button>
+    <button type="button" data-a="undo">Deshacer</button>
+    <button type="button" class="on" data-mode="ver">Listo</button>
+  </div>
+  <button type="button" class="lyr-x" data-a="close" title="Cerrar el cuaderno (Y)">×</button>
 </header>
-<div class="lyr-tools lyr-tv">
-  <span class="lg"><button type="button" data-a="fs-" title="Letra más chica">A${MINUS}</button><button type="button" data-a="fs+" title="Letra más grande">A+</button></span>
-  <span class="lg" title="Transportar: se ve al momento y solo se guarda si confirmas"><button type="button" data-a="tr-">${MINUS}1</button><span class="lv" data-v="key">Tono</span><button type="button" data-a="tr+">+1</button></span>
-  <span class="lg" title="Cejilla: muestra las posiciones para tocar con capo"><small>CAPO</small><button type="button" data-a="capo-">${MINUS}</button><span class="lv" data-v="capo">0</span><button type="button" data-a="capo+">+</button></span>
-  <button type="button" class="lg lt" data-a="es" title="Nombres en español (solo cambia cómo se ven)">Do Re Mi</button>
-  <span class="lg" title="Desplaza la letra sola mientras la canción suena"><button type="button" class="lt" data-a="auto">Auto</button><button type="button" data-a="sp-">${MINUS}</button><span class="lv" data-v="speed">3</span><button type="button" data-a="sp+">+</button></span>
+<div class="lyr-tools lyr-tune">
+  <span class="lg" title="Cejilla: muestra las posiciones para tocar con capo"><small>Capo</small><button type="button" data-a="capo-">${MINUS}</button><span class="lv" data-v="capon">0</span><button type="button" data-a="capo+">+</button></span>
+  <span class="lg" title="Transportar: se ve al momento y solo se guarda si confirmas"><small>Tono</small><button type="button" data-a="tr-">${MINUS}1</button><span class="lv" data-v="key">–</span><button type="button" data-a="tr+">+1</button></span>
+  <button type="button" data-a="es" title="Nombres en español (solo cambia cómo se ven)">Do Re Mi</button>
 </div>
-<div class="lyr-tools lyr-te">
-  <span class="lyr-seg sm"><button type="button" data-face="sheet">Sobre la letra</button><button type="button" data-face="text">Texto</button></span>
-  <button type="button" class="lg lt" data-a="paste" title="Pega una canción copiada de una página de acordes">Pegar de internet</button>
-  <button type="button" class="lg lt" data-a="undo">Deshacer</button>
+<div class="lyr-tools lyr-speed">
+  <span class="lg"><small>Qué tan rápido baja</small><button type="button" data-a="sp-">${MINUS}</button><span class="lv" data-v="speed">3</span><button type="button" data-a="sp+">+</button></span>
 </div>
+<div class="lyr-tools lyr-face"><span class="lg"><button type="button" data-face="sheet">Sobre la letra</button><button type="button" data-face="text">Texto</button></span></div>
 <div class="lyr-pend" hidden><span data-v="pend"></span><button type="button" class="pri" data-a="trsave">Guardar en la letra</button><button type="button" data-a="trcancel">Volver</button></div>
 <div class="lyr-body">
   <div class="lyr-sheet"></div>
@@ -300,25 +312,24 @@ const TEMPLATE = `
   <div class="lyr-mark" hidden></div>
 </div>
 <div class="lyr-dock"></div>
-<div class="lyr-hint"></div>`;
+<div class="lyr-hint"></div>
+</div>`;
 
 /**
  * Crea el panel de letra. Llamar una vez, después de que exista el DOM de index.html.
- *   host     elemento donde se despliega (por defecto la sección de pistas `.arr`)
- *   button   botón que lo abre y cierra; si no se pasa, se crea "Letra" al inicio de `.top .r`
+ *   button   botón que lo abre y cierra
  *   shortcut tecla para abrir/cerrar (no funciona mientras escribes). Por defecto "t"
  */
-export function initLyrics({ host = document.querySelector('.arr') || document.body, button, shortcut = 't' } = {}) {
+export function initLyrics({ button, shortcut = 't' } = {}) {
   if (P) return api;
-  host.classList.add('lyr-host');
   const root = document.createElement('aside');
   root.className = 'lyr m-ver';
   root.setAttribute('aria-label', 'Letra y acordes');
   root.innerHTML = TEMPLATE;
-  host.appendChild(root);
+  document.body.insertBefore(root, document.querySelector('.toasts'));
   const q = (s) => root.querySelector(s);
-  P = { root, host, sheet: q('.lyr-sheet'), ta: q('.lyr-ta'), body: q('.lyr-body'), mark: q('.lyr-mark'), dock: q('.lyr-dock'), grip: q('.lyr-grip') };
-  P.btn = button === undefined ? makeButton() : button;
+  P = { root, sheet: q('.lyr-sheet'), ta: q('.lyr-ta'), body: q('.lyr-body'), mark: q('.lyr-mark'), dock: q('.lyr-dock'), grip: q('.lyr-grip') };
+  P.btn = button;
   if (P.btn) P.btn.addEventListener('click', () => openLyrics());
 
   root.addEventListener('click', onToolClick);
@@ -338,7 +349,7 @@ export function initLyrics({ host = document.querySelector('.arr') || document.b
     if (v) { e.target.value = ''; insertAtCursor('[' + v + ']'); }
   });
   P.grip.addEventListener('pointerdown', onGripDown);
-  P.grip.addEventListener('dblclick', () => { setWidth(460); saveUi(); });
+  P.grip.addEventListener('dblclick', () => { setWidth(WIDE); saveUi(); });
 
   const key = String(shortcut || '').toLowerCase();
   addEventListener('keydown', (e) => {
@@ -349,37 +360,31 @@ export function initLyrics({ host = document.querySelector('.arr') || document.b
     if (e.key.toLowerCase() === key) { e.preventDefault(); openLyrics(); }
   });
   addEventListener('pagehide', flush);
-  on('tick', (t) => { const p = !!(t && t.playing); if (p !== S.playing) { S.playing = p; autoLoop(); } });
+  on('tick', (t) => {
+    const p = !!(t && t.playing), r = !!(t && t.recording);
+    if (p !== S.playing) { S.playing = p; autoLoop(); }
+    if (r === S.recording) return;
+    S.recording = r;
+    if (r && !ui.open && !S.shut && S.text.trim()) openLyrics(true);   // al grabar se abre solo, salvo que ya lo hayas cerrado tú
+  });
   on('lyrics', (m) => { if (m && typeof m.text === 'string') { S.local = false; useText(m.text); } });   // el motor abrió otra sesión
 
   setWidth(ui.w);
-  root.style.setProperty('--lyr-fs', ui.fs + 'px');
-  if (ui.open) root.classList.add('open');
+  setSize();
+  document.body.classList.toggle('nb', ui.open);
   if (P.btn) P.btn.classList.toggle('on', ui.open);
   render();
   reloadLyrics();
   return api;
 }
 
-function makeButton() {
-  const r = document.querySelector('.top .r');
-  if (!r) return null;
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.id = 'btnLyrics';
-  b.className = 'chip lyr-tbtn';
-  b.title = 'Letra y acordes (Y)';
-  b.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 4.5h7M2 8.5h12M2 12.5h9"/><circle cx="13" cy="4" r="1.7" fill="currentColor" stroke="none"/></svg><span>Letra</span>';
-  r.prepend(b);
-  return b;
-}
-
 /** Abre (true), cierra (false) o alterna (sin argumento) el panel. */
 export function openLyrics(v = !ui.open) {
   if (!P) return;
   ui.open = !!v;
+  S.shut = !ui.open;
   saveUi();
-  P.root.classList.toggle('open', ui.open);
+  document.body.classList.toggle('nb', ui.open);
   if (P.btn) { P.btn.classList.toggle('on', ui.open); P.btn.setAttribute('aria-pressed', String(ui.open)); }
   if (!ui.open) { closePop(); flush(); }
   autoLoop();
@@ -486,7 +491,7 @@ function onToolClick(e) {
     case 'close': openLyrics(false); break;
     case 'fs-': case 'fs+':
       ui.fs = clamp(ui.fs + (b.dataset.a === 'fs+' ? 2 : -2), 16, 48);
-      P.root.style.setProperty('--lyr-fs', ui.fs + 'px');
+      setSize();
       saveUi();
       break;
     case 'tr-': case 'tr+': S.pend = clamp(S.pend + (b.dataset.a === 'tr+' ? 1 : -1), -11, 11); render(); break;
@@ -504,6 +509,8 @@ function onToolClick(e) {
       break;
     }
     case 'es': ui.es = !ui.es; saveUi(); render(); break;
+    case 'chords': ui.chords = !ui.chords; saveUi(); paintChrome(); break;
+    case 'tune': ui.tune = !ui.tune; saveUi(); paintChrome(); break;
     case 'auto': ui.auto = !ui.auto; saveUi(); paintChrome(); autoLoop(); break;
     case 'sp-': case 'sp+': ui.speed = clamp(ui.speed + (b.dataset.a === 'sp+' ? 1 : -1), 1, 10); saveUi(); paintChrome(); break;
     case 'paste': pasteFromWeb(); break;
@@ -540,16 +547,16 @@ function paintChrome() {
   R.classList.toggle('m-ver', S.mode === 'ver');
   R.classList.toggle('m-edit', S.mode === 'edit');
   R.classList.toggle('f-text', ui.face === 'text');
+  R.classList.toggle('noch', !ui.chords);
+  R.classList.toggle('tune', ui.tune);
+  R.classList.toggle('auto', ui.auto);
   const set = (v, t) => { const el = R.querySelector(`[data-v="${v}"]`); if (el) el.textContent = t; };
-  set('title', m.title || 'Letra y acordes');
-  set('sub', m.artist ? 'LETRA · ' + m.artist.toLocaleUpperCase('es-MX') : 'LETRA Y ACORDES');
-  set('key', k ? shown(keyName(shiftKey(k, S.pend))) : 'Tono');
-  set('capo', String(capo));
+  set('key', k ? shown(keyName(shiftKey(k, S.pend))) : '–');
+  set('capo', 'Capo ' + capo);
+  set('capon', String(capo));
   set('speed', String(ui.speed));
-  for (const b of R.querySelectorAll('[data-mode]')) b.classList.toggle('on', b.dataset.mode === S.mode);
   for (const b of R.querySelectorAll('[data-face]')) b.classList.toggle('on', b.dataset.face === ui.face);
-  R.querySelector('[data-a="es"]').classList.toggle('on', ui.es);
-  R.querySelector('[data-a="auto"]').classList.toggle('on', ui.auto);
+  for (const k of ['es', 'auto', 'chords', 'tune']) R.querySelector(`[data-a="${k}"]`).classList.toggle('on', ui[k]);
   R.querySelector('[data-a="undo"]').disabled = !S.undo.length;
   const pend = R.querySelector('.lyr-pend');
   pend.hidden = !S.pend;
@@ -689,10 +696,9 @@ function hit(x, y) {
   if (!ll || ll.classList.contains('gap')) return null;
   const ln = +ll.dataset.ln, it = S.items.get(ln);
   if (!it) return null;
-  const fs = ui.fs;
   if (it.only) {
     const last = (ll.lastElementChild || ll).getBoundingClientRect();
-    return { ln, at: it.text.length, x: last.right + 8, top: last.top + fs * 0.85, h: last.height - fs * 0.85 };
+    return { ln, at: it.text.length, x: last.right + 8, top: last.top + rowU(), h: last.height - rowU() };
   }
   const cr = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
   let tn = cr && cr.startContainer, off = cr ? cr.startOffset : 0;
@@ -710,7 +716,7 @@ function hit(x, y) {
 }
 function showMark(h) {
   if (!h) { hideMark(); return; }
-  const b = P.body.getBoundingClientRect(), up = ui.fs * 0.85;
+  const b = P.body.getBoundingClientRect(), up = rowU();
   P.mark.hidden = false;
   P.mark.style.left = Math.round(h.x - b.left - 1) + 'px';
   P.mark.style.top = Math.round(h.top - b.top - up) + 'px';
@@ -846,8 +852,13 @@ function closePop() {
 
 // ── ancho ──
 function setWidth(w) {
-  ui.w = Math.round(clamp(w, 320, Math.max(320, P.host.clientWidth - 160)));
-  P.root.style.setProperty('--lyr-w', ui.w + 'px');
+  ui.w = Math.round(clamp(w, 420, Math.max(420, innerWidth - 624)));   // el CSS también lo limita si la ventana se encoge
+  document.body.style.setProperty('--lyr-w', ui.w + 'px');
+}
+const rowU = () => Math.round(ui.fs * 1.2);   // alto de un renglón de la hoja
+function setSize() {
+  P.root.style.setProperty('--lyr-fs', ui.fs + 'px');
+  P.root.style.setProperty('--u', rowU() + 'px');
 }
 function onGripDown(e) {
   if (e.button !== 0) return;
