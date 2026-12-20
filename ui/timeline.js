@@ -188,9 +188,10 @@ function clipHtml(c, t) {
   const q = t.maqueta ? queOirLabel(t) : '';
   const tag = t.drums ? `<button class="cn sub" data-act="drummer" title="Baterista: estilo, propuestas y partes">${esc(subText(t))}</button>`
     : q ? `<button class="cn" data-act="queoir" title="Qué instrumentos de la maqueta oír">Maqueta · ${q}</button>` : `<span class="cn">${esc(o ? subText(t) : c.name)}</span>`;
-  return `<div class="clip${t.drums ? ' dr' : ''}${s ? ' s' : ''}" data-cid="${esc(c.id)}" title="${t.drums ? 'Doble clic para editar los golpes' : esc(c.name) + (o ? '' : ' · arrástrala para moverla, o usa ← →')}">` +
+  return `<div class="clip${t.drums ? ' dr' : ''}${s ? ' s' : ''}" data-cid="${esc(c.id)}" title="${t.drums ? 'Doble clic para editar los golpes' : esc(c.name) + (o ? '' : ' · arrástrala para moverla, o usa ← → · S la corta en la línea')}">` +
     `<div class="tags">${tag}` +
-    `${n > 1 ? `<button class="tk" data-act="takes" title="Elegir qué toma suena aquí">${n} tomas ▾</button>` : ''}</div></div>`;
+    `${n > 1 ? `<button class="tk" data-act="takes" title="Elegir qué toma suena aquí">${n} tomas ▾</button>` : ''}</div>` +
+    (t.kind === 'mine' && !t.drums ? ['l', 'r'].map((e) => `<i class="eg ${e}" data-eg="${e}" title="Arrastra la orilla para recortar · lo que quitas no se borra: regresa si la jalas de vuelta"></i>`).join('') : '') + '</div>';
 }
 
 // Pone cada clip en su lugar. De lo que se sale de la vista solo queda un borde (1 %), así nada mide miles de píxeles.
@@ -200,8 +201,9 @@ function placeClips() {
     const wv = waves.get(el.dataset.cid), hit = clipById(el.dataset.cid);
     if (!wv || !hit) continue;
     const c = hit.clip, d = moveOf(c);
-    const hidden = c.start < 1e-4 ? c.offset || 0 : 0;   // lo que quedó antes de 0:00 vuelve al mover a la derecha
-    const a = pct(Math.max(0, c.start - (d ? hidden : 0) + d)), b = pct(c.start + c.length + d);
+    const hidden = c.start < 1e-4 ? Math.max(0, (c.offset || 0) - (c.trimmed || 0)) : 0;   // lo que quedó antes de 0:00 vuelve al mover a la derecha
+    const cut = trimOf(c);
+    const a = pct(cut ? cut.start : Math.max(0, c.start - (d ? hidden : 0) + d)), b = pct(cut ? cut.end : c.start + c.length + d);
     const l = Math.max(a, -1), r = Math.min(b, 101);
     wv.rel = V.a + (l / 100) * span - (c.start + d);   // segundos del audio en el borde izquierdo
     const box = r <= l ? '' : `${l.toFixed(4)}|${(r - l).toFixed(4)}`;
@@ -550,11 +552,45 @@ export function deleteSelected() {
   });
 }
 
+// ── cortar una toma en dos: S corta donde está la línea; con clic derecho, donde está el mouse ──
+const splits = (hit, at) => movable(hit) && at > hit.clip.start + 0.05 && at < hit.clip.start + hit.clip.length - 0.05;
+
+export function splitAt(at = store.tick.position, id = store.selClip) {
+  if (covered() || store.tick.recording) return;
+  let hit = clipById(id);
+  if (!splits(hit, at)) {
+    const t = trackById(store.selTrack), c = t && t.clips.find((x) => !x.muted && splits({ track: t, clip: x }, at));
+    hit = c ? { track: t, clip: c } : null;
+  }
+  if (!hit) { toast('Pon la línea dentro de una toma tuya y pícale S para cortarla ahí'); return; }
+  const before = new Set(hit.track.clips.map((c) => c.id)), cid = hit.clip.id;
+  call('splitClip', cid, at).then((st) => {
+    if (st.error) { toast(st.error, 'error'); return; }
+    hooks.applyState(st);
+    const piece = trackById(hit.track.id)?.clips.find((c) => !before.has(c.id)), rest = clipById(cid)?.clip;
+    if (!piece || !rest) return;
+    selectClip(piece.length <= rest.length ? piece.id : cid);   // casi siempre sobra el pedazo corto
+    toast('Toma cortada · Supr borra el pedazo marcado');
+  });
+}
+
+// Doblador: dos copias de la voz, una a cada lado y un poquito después. Es un pedal, así que sigue a cualquier toma de la pista.
+async function doubleTrack(t) {
+  hooks.selectTrack(t.id);
+  const has = (await call('getPedals', t.id)).some((p) => p.type === 'doubler');
+  if (!has) { await call('addPedal', t.id, 'doubler'); hooks.refreshPedals(); }
+  setTimeout(() => { const ps = document.getElementById('pscroll'); if (ps) ps.scrollLeft = ps.scrollWidth; }, 200);   // que se vea el pedal
+  toast(has ? `«${t.name}» ya tiene Doblador: ajústalo abajo, en sus pedales` : `«${t.name}» doblada a los lados · ajústala en el pedal Doblador`);
+}
+
 // ── mover una toma: arrastrarla, o ← → de a 10 ms (Mayús: 100 ms) ──
 // mv.at recuerda de dónde salió: cuando llega el estado con la toma ya movida, el adelanto deja de aplicarse solo.
 let mv = null, nudgeT = 0;
-const placeKey = (c) => `${c.start}|${c.offset || 0}`;
-const moveOf = (c) => (mv && mv.id === c.id && mv.at === placeKey(c) ? mv.d : 0);
+// mv.edge ('l' o 'r') es lo mismo con una orilla: la toma no se mueve, se recorta.
+const placeKey = (c) => `${c.start}|${c.offset || 0}|${c.length}`;
+const mine = (c) => mv && mv.id === c.id && mv.at === placeKey(c);
+const moveOf = (c) => (mine(c) && !mv.edge ? mv.d : 0);
+const trimOf = (c) => (mine(c) && mv.edge ? { start: c.start + (mv.edge === 'l' ? mv.d : 0), end: c.start + c.length + (mv.edge === 'r' ? mv.d : 0) } : null);
 const movable = (hit) => hit && hit.track.kind === 'mine' && !hit.track.drums;
 
 function previewMove(c, d) {
@@ -568,6 +604,20 @@ function previewMove(c, d) {
   placeClips();
   drawWaves([c.id]);
 }
+// hasta dónde puede ir cada orilla: lo que dura la grabación, sin pasar de 0:00 ni cerrarse por completo
+function previewTrim(c, edge, d) {
+  if (!mv || mv.id !== c.id) mv = { id: c.id, at: placeKey(c), d: 0, edge };
+  const origin = c.start - (c.offset || 0), end = c.start + c.length;
+  const full = origin + Math.max(c.source || 0, (c.offset || 0) + c.length);
+  mv.d = edge === 'l' ? clamp(d, Math.max(0, origin) - c.start, c.length - 0.05) : clamp(d, 0.05 - c.length, full - end);
+  const at = edge === 'l' ? c.start + mv.d : end + mv.d, off = edge === 'l' ? mv.d : -mv.d, ms = Math.round(Math.abs(off) * 1000);
+  mvl.hidden = false;
+  mvl.style.left = clamp(pct(at), 0, 100) + '%';
+  mvl.classList.toggle('flip', pct(at) > 75);
+  mvl.firstElementChild.textContent = `${fmtFine(at, 3)} · ${off < 0 ? 'regresa' : 'quita'} ${ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s'}`;
+  placeClips();
+  drawWaves([c.id]);
+}
 function commitMove() {
   clearTimeout(nudgeT);
   nudgeT = 0;
@@ -577,7 +627,8 @@ function commitMove() {
   const end = (st) => { if (mv === m) mv = null; if (st) hooks.applyState(st); else refreshView(); };
   if (Math.abs(m.d) < 0.0005) { end(); return; }
   const playing = clipById(m.id)?.track.clips.filter((c) => !c.muted && c.id !== m.id) || [];
-  call('moveClip', m.id, m.d).then((st) => {
+  const c = clipById(m.id)?.clip, cut = c && trimOf(c);
+  (cut ? call('trimClip', m.id, cut.start, cut.end) : call('moveClip', m.id, m.d)).then((st) => {
     if (st.error) { toast(st.error, 'error'); end(); return; }
     end(st);
     const under = playing.find((c) => clipById(c.id)?.clip.muted);
@@ -595,16 +646,17 @@ rin.addEventListener('pointerdown', (ev) => {
   const el = ev.target.closest('.clip[data-cid]'), hit = el && clipById(el.dataset.cid);
   if (ev.button !== 0 || !movable(hit) || ev.target.closest('[data-act]') || store.tick.recording) return;
   if (nudgeT) commitMove();
-  const c = hit.clip, d0 = moveOf(c), k = pps();
+  const c = hit.clip, d0 = moveOf(c), k = pps(), edge = ev.target.closest('.eg')?.dataset.eg;
+  const from = edge === 'r' ? c.start + c.length : c.start;   // lo que se acerca al imán: el principio, o la orilla que jalas
   // imán: el cabezal, el bucle y las partes de la canción (6 px)
-  const marks = [lastPos, +store.tick.loopStart || 0, +store.tick.loopEnd || 0, ...parts.map((p) => p.a)].filter((m) => Math.abs(m - c.start) > 0.0005);
+  const marks = [lastPos, +store.tick.loopStart || 0, +store.tick.loopEnd || 0, ...parts.map((p) => p.a)].filter((m) => Math.abs(m - from) > 0.0005);
   startDrag(ev, (dx) => {
     el.classList.add('mv');
     selectClip(c.id);
     let d = d0 + dx / k;
-    const near = marks.map((m) => m - c.start).sort((a, b) => Math.abs(a - d) - Math.abs(b - d))[0];
+    const near = marks.map((m) => m - from).sort((a, b) => Math.abs(a - d) - Math.abs(b - d))[0];
     if (near !== undefined && Math.abs(near - d) * k < 6) d = near;
-    previewMove(c, d);
+    if (edge) previewTrim(c, edge, d); else previewMove(c, d);
   }, (moved) => { el.classList.remove('mv'); if (moved) commitMove(); }, el);
 });
 
@@ -667,11 +719,13 @@ rin.addEventListener('contextmenu', (ev) => {
     }
     if (!tr || tr.kind !== 'mine') return;
     ev.preventDefault();
-    const cid = clipEl.dataset.cid;
+    const cid = clipEl.dataset.cid, at = secAt(ev.clientX);
     selectClip(cid);
     hooks.selectTrack(tr.id);
     openMenu(clipEl, [
+      { label: 'Cortar aquí', sub: 'S corta en la línea', onClick: () => splitAt(at, cid) },
       { label: 'Limpiar voz…', onClick: () => openCleaner(cid) },
+      { label: 'Doblar a los lados', sub: 'más cuerpo', onClick: () => doubleTrack(tr) },
       { sep: true },
       { label: 'Borrar esta toma', sub: 'Supr', danger: true, onClick: deleteSelected },
     ], { at: { x: ev.clientX, y: ev.clientY } });
@@ -687,6 +741,7 @@ rin.addEventListener('contextmenu', (ev) => {
   const at = { x: ev.clientX, y: ev.clientY };
   openMenu(th, [
     { label: 'Renombrar', onClick: () => startRename(id) },
+    ...(t.kind === 'mine' && !t.drums ? [{ label: 'Doblar a los lados', sub: 'más cuerpo', onClick: () => doubleTrack(t) }] : []),
     { sep: true },
     { label: 'Eliminar pista…', danger: true, onClick: () => askRemoveTrack(th, t, { at }) },
   ], { at });

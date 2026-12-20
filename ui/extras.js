@@ -7,8 +7,8 @@ import { ic } from './icons.js';
 const apply = (st) => hooks.applyState(st);
 
 // ── deshacer / rehacer ──
-export const undo = () => call('undo').then(apply);
-export const redo = () => call('redo').then(apply);
+export const undo = () => call('undo').then(apply).then(() => hooks.refreshPedals());   // también regresa pedales
+export const redo = () => call('redo').then(apply).then(() => hooks.refreshPedals());
 
 // ── fila con − valor + dentro de un menú ──
 function stepper(menu, { label, value, fmt, step, min, max, onSet, extra }) {

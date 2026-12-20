@@ -15,7 +15,7 @@ let shownFor;             // pista que muestra la pedalera ahora (undefined = na
 // cada pedal con su color de siempre: caja, letra y si lleva perillas oscuras
 const LOOKS = {
   eq: ['#ead7b7', '#59150E', 0], compressor: ['#6A7568', '#08080A', 0], chorus: ['#BB7935', '#59150E', 0], delay: ['#59150E', '#ecd8b8', 1],
-  reverb: ['#33413a', '#ecd8b8', 1], phaser: ['#7a4a2c', '#f3d9b0', 1], gate: ['#2b211b', '#b9c5b3', 1], amp: ['#BB7935', '#3a1008', 1], nam: ['#BB7935', '#3a1008', 1],
+  reverb: ['#33413a', '#ecd8b8', 1], phaser: ['#7a4a2c', '#f3d9b0', 1], gate: ['#2b211b', '#b9c5b3', 1], doubler: ['#6A7568', '#ecd8b8', 1], amp: ['#BB7935', '#3a1008', 1], nam: ['#BB7935', '#3a1008', 1],
 };
 const VST = ['#14100e', '#d9a464', 1];
 function lookOf(p) {

@@ -109,6 +109,8 @@ public:
     juce::var selectTake (const juce::String& clipId);
     juce::var removeClip (const juce::String& clipId);
     juce::var moveClip (const juce::String& clipId, double seconds);
+    juce::var trimClip (const juce::String& clipId, double start, double end);
+    juce::var splitClip (const juce::String& clipId, double seconds);
     /** Copies of sesion.tracktionedit in <project>/respaldos, newest first: [{ file, modified }]. */
     juce::var listBackups (const juce::String& project);
     /** Puts a backup back (after backing up the current file). Returns { list, state } or { error }. */

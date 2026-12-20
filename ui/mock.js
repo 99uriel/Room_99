@@ -55,6 +55,12 @@ const DEFS = {
     { id: 'velocidad', name: 'Velocidad', v: 0.2, text: (v) => (0.05 + 3 * v).toFixed(1) + ' Hz' },
     { id: 'mezcla', name: 'Mezcla', v: 0.5, text: fPct },
   ] },
+  doubler: { name: 'Doblador', params: [
+    { id: 'level', name: 'Voces', v: 0.6, text: fPct },
+    { id: 'width', name: 'Apertura', v: 1, text: fPct },
+    { id: 'delay', name: 'Desfase', v: 0.3125, text: (v) => Math.round(8 + 32 * v) + ' ms' },
+    { id: 'centre', name: 'Centro', v: 1, text: fPct },
+  ] },
   'vst3:RoomAmpSim': { name: 'Amp Sim', ext: true, params: [
     { id: 'gain', name: 'Gain', v: 0.62, text: (v) => (v * 10).toFixed(1) },
     { id: 'tone', name: 'Tono', v: 0.5, text: (v) => (v * 10).toFixed(1) },
@@ -66,6 +72,7 @@ const DEFS = {
 };
 
 const AVAILABLE = [
+  { type: 'doubler', name: 'Doblador', category: 'interno' },
   { type: 'eq', name: 'EQ', category: 'interno' },
   { type: 'compressor', name: 'Compresor', category: 'interno' },
   { type: 'reverb', name: 'Reverb', category: 'interno' },
@@ -364,10 +371,25 @@ export function createMock(emit) {
       for (const o of [...t.clips].reverse()) if (o.muted && !t.clips.some((x) => x !== o && !x.muted && on(x, o))) o.muted = false;
       return st;
     },
+    trimClip(id, a, b) {
+      const c = st.tracks.flatMap((x) => x.clips).find((x) => x.id === id), o = c.start - (c.offset || 0);
+      c.source ??= (c.offset || 0) + c.length;
+      a = Math.max(a, o, 0); b = Math.min(b, o + c.source);
+      Object.assign(c, { start: a, length: b - a, offset: a - o, trimmed: a - o });
+      return st;
+    },
+    splitClip(id, at) {
+      const t = st.tracks.find((x) => x.clips.some((c) => c.id === id)), c = t.clips.find((x) => x.id === id), o = c.start - (c.offset || 0);
+      c.source ??= (c.offset || 0) + c.length;
+      t.clips.push({ ...c, id: nid('c'), start: at, length: c.start + c.length - at, offset: at - o, trimmed: at - o });
+      c.length = at - c.start;
+      return st;
+    },
     removeClip(id) {
       const t = st.tracks.find((x) => x.clips.some((c) => c.id === id)), c = t.clips.find((x) => x.id === id);
       t.clips = t.clips.filter((x) => x !== c);
-      const back = t.clips.filter((o) => o.muted && Math.min(o.start + o.length, c.start + c.length) - Math.max(o.start, c.start) > 0.05).pop();
+      const on = (a, b) => Math.min(a.start + a.length, b.start + b.length) - Math.max(a.start, b.start) > Math.min(2, a.length / 2, b.length / 2);
+      const back = t.clips.filter((o) => o.muted && on(o, c) && !t.clips.some((x) => !x.muted && on(x, o))).pop();
       if (back) back.muted = false;
       return st;
     },

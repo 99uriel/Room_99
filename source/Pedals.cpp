@@ -30,14 +30,15 @@ struct BuiltInType
     const char* xmlType;  // Tracktion's xmlTypeName for the plugin
 };
 
-const std::array<BuiltInType, 9>& builtInTypes()
+const std::array<BuiltInType, 10>& builtInTypes()
 {
     // Function-local so the xmlTypeName pointers (defined in Tracktion's sources) are read after start-up.
-    static const std::array<BuiltInType, 9> types
+    static const std::array<BuiltInType, 10> types
     {{
         { "amp",        "Ampli 99",  room99::fx::AmpPlugin::xmlTypeName },
         { "nam",        "Ampli NAM", room99::fx::NamPlugin::xmlTypeName },
         { "gate",       "Noise Gate", room99::fx::GatePlugin::xmlTypeName },
+        { "doubler",    "Doblador",  room99::fx::DoublerPlugin::xmlTypeName },
         { "eq",         "EQ",        te::EqualiserPlugin::xmlTypeName },
         { "compressor", "Compresor", te::CompressorPlugin::xmlTypeName },
         { "reverb",     "Reverb",    te::ReverbPlugin::xmlTypeName },
@@ -162,6 +163,10 @@ std::vector<Knob> knobsFor (te::Plugin& plugin)
 
     if (auto* gate = dynamic_cast<room99::fx::GatePlugin*> (&plugin))
         return { parameterKnob (*gate->threshold, "Umbral"), parameterKnob (*gate->release, "Cierre") };
+
+    if (auto* doubler = dynamic_cast<room99::fx::DoublerPlugin*> (&plugin))
+        return { parameterKnob (*doubler->level, "Voces"), parameterKnob (*doubler->width, "Apertura"),
+                 parameterKnob (*doubler->delay, "Desfase"), parameterKnob (*doubler->centre, "Centro") };
 
     if (auto* eq = dynamic_cast<te::EqualiserPlugin*> (&plugin))
         return { parameterKnob (*eq->loGain,   "Graves"),       // low shelf, 80 Hz by default

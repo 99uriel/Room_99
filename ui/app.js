@@ -75,7 +75,7 @@ function trackChanged(id, prop) {
   if (prop === 'name') { BD.updateChainName(); P.status = null; paint(); }
 }
 
-Object.assign(hooks, { applyState, applyTransport, selectTrack, trackChanged, flushPending, seek });
+Object.assign(hooks, { applyState, applyTransport, selectTrack, trackChanged, flushPending, seek, refreshPedals: BD.renderBoard });
 
 // ── barra superior ──
 const setText = (e, v) => { if (e.textContent !== v) e.textContent = v; };   // sin tocar el DOM si no cambió
@@ -371,6 +371,7 @@ addEventListener('keydown', (e) => {
     case 'r': case 'R': e.preventDefault(); if (!e.repeat) record(); break;
     case 'Home': case 'Enter': e.preventDefault(); if (!e.repeat) toStart(); break;
     case 'l': case 'L': e.preventDefault(); if (!e.repeat) toggleLoop(); break;
+    case 's': case 'S': e.preventDefault(); if (!e.repeat) TL.splitAt(); break;
     case 'Delete': e.preventDefault(); if (!e.repeat) TL.deleteSelected(); break;
     case 'ArrowLeft': case 'ArrowRight': e.preventDefault(); TL.nudge((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 0.1 : 0.01)); break;
     case 'Escape': closeMenu(); break;

@@ -262,13 +262,13 @@ function renderMatch(body, foot, tabs, rep) {
 <p class="as-small">Tarda más o menos lo que dura la canción y funciona sin internet.</p>`;
 
   } else if (!rep) {
-    html += `<div class="mx-ref">Comparo cada pista tuya con su parte de <b>${esc(mq.name)}</b>: tono, volumen, lugar en el estéreo y cuánta reverb lleva. Así tu cover queda con el mismo carácter de la canción.</div>
+    html += `<div class="mx-ref">Comparo cada pista tuya con su parte de <b>${esc(mq.name)}</b>: tono, volumen, ambiente (cuánta reverb lleva) y qué tan abierta suena. Así tu cover queda con el mismo carácter de la canción.</div>
 <p class="as-small">Nombra tus pistas como Voz, Guitarra (o Guitarra lead), Bajo, Piano o Batería para que sepa con qué parte compararlas. No cambio nada hasta que presiones <b>Igualar</b>.</p>`;
   } else if (!list.length) {
     html += `<div class="mx-ref">No encontré pistas tuyas que comparar con <b>${esc(mq.name)}</b>.</div>
 <p class="as-small">Necesito una pista tuya con sonido y con nombre de instrumento (Voz, Guitarra, Bajo, Piano o Batería). Si la grabaste hace poco, analiza de nuevo.</p>`;
   } else {
-    html += `<div class="mx-ref">Comparé tus pistas con <b>${esc(mq.name)}</b>, instrumento por instrumento: tono, volumen, lugar en el estéreo y cuánta reverb lleva. Así tu cover queda con el mismo carácter de la canción.</div>`;
+    html += `<div class="mx-ref">Comparé tus pistas con <b>${esc(mq.name)}</b>, instrumento por instrumento: tono, volumen, ambiente (cuánta reverb lleva) y qué tan abierta suena. Así tu cover queda con el mismo carácter de la canción.</div>`;
     html += list.map(matchCard).join('');
     if (A.hint) html += `<p class="as-hint">${esc(A.hint)}</p>`;
   }
@@ -341,9 +341,14 @@ function matchText(m, k) {
     const d = p.volume.delta * k;
     out.push(`${d > 0 ? 'subo' : 'bajo'} ${MINE_WORDS[m.role] || 'tu pista'} ${num(Math.abs(d))} dB`);
   }
+  if (p.doubler) {
+    const lv = Math.round(clamp(p.doubler.base + p.doubler.delta * k, 0, 1) * 100);
+    out.push(p.doubler.delta >= 0 ? `la doblo a los lados con un Doblador (voces al ${lv} %)` : `le bajo el Doblador (voces al ${lv} %)`);
+  }
   if (p.reverb) {
     const wet = clamp(p.reverb.base + p.reverb.delta * k, 0, 1);
-    out.push(p.reverb.delta >= 0 ? `le doy reverb al ${Math.round(wet * 100)} %` : `le bajo la reverb al ${Math.round(wet * 100)} %`);
+    const room = p.reverb.room >= 0.65 ? 'sala grande' : p.reverb.room >= 0.5 ? 'sala mediana' : 'sala chica';
+    out.push(p.reverb.delta >= 0 ? `le pongo el ambiente de la original (reverb de ${room}, al ${Math.round(wet * 100)} %)` : `le bajo la reverb al ${Math.round(wet * 100)} %`);
   }
   if (p.pan) {
     // Se describe dónde queda el sonido (como en la original), no la posición de la perilla.
@@ -356,7 +361,7 @@ function matchText(m, k) {
   }
 
   if (!out.length) {
-    const rev = m.metrics.find((x) => x.label === 'Reverb');
+    const rev = m.metrics.find((x) => x.label === 'Reverb' || x.label === 'Ambiente');
     return rev && !rev.ok ? 'Tu toma tiene más reverb que la original: bájale la reverb a tus pedales.' : 'Nada que cambiar.';
   }
   const s = out.length > 1 ? out.slice(0, -1).join(', ') + ' y ' + out[out.length - 1] : out[0];
@@ -372,6 +377,7 @@ function matchPayloads(m, k) {
     list.push({ op: 'pedal', trackId: m.trackId, type: 'eq', tag: 'match', values: v });
   }
   if (p.volume) list.push({ op: 'setTrack', trackId: m.trackId, prop: 'volume', value: Math.round(clamp(p.volume.now + p.volume.delta * k, -60, 12) * 10) / 10 });
+  if (p.doubler) list.push({ op: 'pedal', trackId: m.trackId, type: 'doubler', tag: 'matchdouble', values: { ...p.doubler.values, level: Math.round(clamp(p.doubler.base + p.doubler.delta * k, 0, 1) * 100) / 100 } });
   if (p.reverb) list.push({ op: 'pedal', trackId: m.trackId, type: 'reverb', tag: 'matchverb', values: { room: p.reverb.room, wet: Math.round(clamp(p.reverb.base + p.reverb.delta * k, 0, 1) * 100) / 100 } });
   if (p.pan) list.push({ op: 'setTrack', trackId: m.trackId, prop: 'pan', value: Math.round(clamp(p.pan.now + p.pan.delta * k, -1, 1) * 100) / 100 });
   return list;
@@ -392,6 +398,7 @@ async function matchApply(id, quiet = false) {
   const undoPayload = res.undo ?? null;
   A.applied.set(id, undoPayload ? Object.assign(undoPayload, { amount: amt }) : { amount: amt });
   if (res.state) hooks.applyState(res.state);
+  hooks.refreshPedals();
   if (!quiet) toast(`Listo: ${m.title} quedó más parecida a la original.`);
   A.hint = 'Escúchalo y, si te gusta, vuelve a analizar para afinar lo que falte.';
   render();
@@ -455,6 +462,7 @@ async function applyOne(s, quiet = false) {
   }
   A.applied.set(s.id, res.undo ?? null);
   if (res.state) hooks.applyState(res.state);
+  hooks.refreshPedals();
   if (!quiet) toast(res.message || 'Listo');
   A.hint = 'Cuando termines, vuelve a analizar para comprobar cómo quedó.';
   render();
@@ -476,6 +484,7 @@ async function undo(id) {
   if (!res || res.error) { toast(res?.error || 'No se pudo deshacer', 'error'); return; }
   A.applied.delete(id);
   if (res.state) hooks.applyState(res.state);
+  hooks.refreshPedals();
   toast('Deshecho');
   render();
 }

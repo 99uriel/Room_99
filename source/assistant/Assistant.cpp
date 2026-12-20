@@ -2,6 +2,7 @@
 #include "../Session.h"
 #include "../Pedals.h"
 #include "../Export.h"
+#include "../Fx.h"
 #include "../master/Master.h"
 
 #include <juce_dsp/juce_dsp.h>
@@ -310,7 +311,8 @@ namespace
         double recordingPeakDb = silenceDb; // peak of the clips' own files, at unity gain
         juce::File rendered;
         Stereo stereo;
-        juce::var matchValues;          // { eq, reverb }: the assistant's "match" pedals now (or void)
+        juce::var matchValues;          // { eq, reverb, doubler }: the assistant's "match" pedals now (or void)
+        juce::var space;                // compareSpace(), for a voice with its part of the original
     };
 
     struct MixData
@@ -370,6 +372,313 @@ namespace
 
         analyser.finish();
         return peak;
+    }
+
+    //==============================================================================
+    // The space around a voice: how much room is left ringing after each phrase, and how much of it
+    // is at the sides. Measured 10 ms at a time, between 200 Hz and 7 kHz.
+
+    constexpr double spaceStep = 0.01;
+
+    struct Space { std::vector<float> mid, side; };
+
+    /** A reverb (wet only) fed with the same audio, to know beforehand what that room would do to it. */
+    struct RoomTrial
+    {
+        explicit RoomTrial (double r) : room (r) {}
+        double room;
+        Space space;
+    };
+
+    /** Adds the energy of `reader` to `space`, on the song's timeline, and runs the trial rooms over it. */
+    void measureSpace (juce::AudioFormatReader& reader, juce::int64 readerStart, juce::int64 numSamples, double timelineStart,
+                       Space& space, std::vector<RoomTrial>& trials, const std::atomic<bool>& cancelled)
+    {
+        const juce::ScopedNoDenormals noDenormals;
+        constexpr int chunk = 8192;
+        const auto rate = reader.sampleRate;
+        const bool stereo = reader.numChannels > 1;
+        juce::AudioBuffer<float> in (2, chunk), wet (2, chunk);
+
+        struct Meter
+        {
+            juce::IIRFilter filters[2][2];
+
+            explicit Meter (double sr)
+            {
+                for (auto& channel : filters)
+                {
+                    channel[0].setCoefficients (juce::IIRCoefficients::makeHighPass (sr, 200.0));
+                    channel[1].setCoefficients (juce::IIRCoefficients::makeLowPass (sr, std::min (7000.0, sr * 0.45)));
+                }
+            }
+
+            void add (juce::AudioBuffer<float>& b, int n, double startSeconds, double sr, Space& s)
+            {
+                auto* l = b.getWritePointer (0);
+                auto* r = b.getWritePointer (1);
+
+                for (int c = 0; c < 2; ++c)
+                    for (auto& f : filters[c])
+                        f.processSamples (b.getWritePointer (c), n);
+
+                for (int i = 0; i < n; ++i)
+                {
+                    const auto slot = (juce::int64) ((startSeconds + i / sr) / spaceStep);
+
+                    if (slot < 0 || slot >= (juce::int64) s.mid.size())
+                        continue;
+
+                    const auto m = 0.5f * (l[i] + r[i]), d = 0.5f * (l[i] - r[i]);
+                    s.mid[(size_t) slot]  += m * m;
+                    s.side[(size_t) slot] += d * d;
+                }
+            }
+        };
+
+        double quietFor = 0.0;
+        Meter dry (rate);
+        std::vector<Meter> wetMeters (trials.size(), Meter (rate));
+        std::vector<std::unique_ptr<juce::Reverb>> rooms;
+
+        for (auto& t : trials)
+        {
+            juce::Reverb::Parameters p;
+            p.roomSize = (float) t.room;  p.damping = 0.5f;  p.wetLevel = 1.0f;  p.dryLevel = 0.0f;  p.width = 1.0f;
+            rooms.push_back (std::make_unique<juce::Reverb>());
+            rooms.back()->setSampleRate (rate);
+            rooms.back()->setParameters (p);
+            rooms.back()->reset();   // the parameters ramp up otherwise
+        }
+
+        for (juce::int64 pos = 0; pos < numSamples && ! cancelled; pos += chunk)
+        {
+            const auto n = (int) std::min ((juce::int64) chunk, numSamples - pos);
+
+            if (! reader.read (&in, 0, n, readerStart + pos, true, stereo))
+                break;
+
+            if (! stereo)
+                in.copyFrom (1, 0, in, 0, 0, n);
+
+            const auto at = timelineStart + (double) pos / rate;
+            quietFor = in.getMagnitude (0, n) < 1.0e-5f ? quietFor + n / rate : 0.0;
+
+            if (quietFor > 3.0)   // nothing here, and the rooms have died away too
+                continue;
+
+            for (size_t k = 0; k < trials.size(); ++k)
+            {
+                wet.copyFrom (0, 0, in, 0, 0, n);
+                wet.copyFrom (1, 0, in, 1, 0, n);
+                rooms[k]->processStereo (wet.getWritePointer (0), wet.getWritePointer (1), n);
+                wetMeters[k].add (wet, n, at, rate, trials[k].space);
+            }
+
+            dry.add (in, n, at, rate, space);
+        }
+    }
+
+    /** What is left of a voice right after each phrase: dB below the end of the phrase, 0.2-0.32 s
+        and 0.4-0.6 s later. `wet` mixes in the energy of a trial room.
+        With `sidesOnly` the ringing is read at the sides alone (twice that: a room fills both axes the
+        same), because the hiss and the bedroom of a mono microphone sit in the centre and aren't ambience. */
+    struct Tails { int phrases = 0; double early = 0.0, late = 0.0; };
+
+    std::vector<double> spaceLevels (const Space& s)
+    {
+        std::vector<double> e (s.mid.size(), -120.0);
+
+        for (size_t i = 1; i + 1 < e.size(); ++i)
+            e[i] = powerToDb ((s.mid[i - 1] + s.mid[i] + s.mid[i + 1] + s.side[i - 1] + s.side[i] + s.side[i + 1]) / 3.0 + 1.0e-12);
+
+        return e;
+    }
+
+    double loudLevel (const std::vector<double>& e)
+    {
+        const auto top = e.empty() ? -120.0 : *std::max_element (e.begin(), e.end());
+        std::vector<double> sounding;
+
+        for (auto v : e)
+            if (v > top - 45.0)
+                sounding.push_back (v);
+
+        if (sounding.empty())
+            return -120.0;
+
+        std::sort (sounding.begin(), sounding.end());
+        return sounding[(size_t) ((double) (sounding.size() - 1) * 0.95)];
+    }
+
+    /** The moments where the voice stops: it falls 7 dB in 0.12 s and nothing as loud comes for 0.6 s. */
+    std::vector<size_t> phraseEnds (const std::vector<double>& e)
+    {
+        std::vector<size_t> ends;
+        const auto loud = loudLevel (e);
+
+        for (size_t i = 15; loud > -100.0 && i + 80 < e.size(); ++i)
+            if (e[i] > loud - 14.0 && e[i + 12] < e[i] - 7.0
+                 && *std::max_element (e.begin() + (std::ptrdiff_t) i + 10, e.begin() + (std::ptrdiff_t) i + 60) < e[i] - 5.0)
+            {
+                ends.push_back (i);
+                i += 30;
+            }
+
+        return ends;
+    }
+
+    Tails tailsAt (const std::vector<size_t>& ends, const Space& s, const Space* wet, double wet2, bool sidesOnly)
+    {
+        Tails t;
+        t.phrases = (int) ends.size();
+        std::vector<double> early, late;
+        const auto power = [&] (size_t i)
+        {
+            return (double) s.mid[i] + s.side[i] + (wet != nullptr ? wet2 * ((double) wet->mid[i] + wet->side[i]) : 0.0) + 1.0e-12;
+        };
+
+        const auto left = [&] (size_t i)
+        {
+            return sidesOnly ? 2.0 * (s.side[i] + (wet != nullptr ? wet2 * wet->side[i] : 0.0)) + 1.0e-12 : power (i);
+        };
+
+        for (auto i : ends)
+        {
+            double peak = 0.0, a = 0.0, b = 0.0;
+            for (size_t k = i - 15; k <= i; ++k)      peak = std::max (peak, power (k));
+            for (size_t k = i + 20; k < i + 32; ++k)  a += powerToDb (left (k)) / 12.0;
+            for (size_t k = i + 40; k < i + 60; ++k)  b += powerToDb (left (k)) / 20.0;
+            early.push_back (std::max (-50.0, a - powerToDb (peak)));
+            late.push_back (std::max (-50.0, b - powerToDb (peak)));
+        }
+
+        if (! ends.empty())
+        {
+            std::sort (early.begin(), early.end());
+            std::sort (late.begin(), late.end());
+            t.early = early[early.size() / 2];
+            t.late  = late[late.size() / 2];
+        }
+
+        return t;
+    }
+
+    /** What the singer's voice has around it and mine doesn't, and the reverb and doubling that would
+        bring mine there: { phrases, mineTail, stemTail, mineWidth, stemWidth, room, wet, doubler }. */
+    juce::var compareSpace (const TrackData& mine, const TrackData& stem, double seconds,
+                            juce::AudioFormatManager& formats, const std::atomic<bool>& cancelled)
+    {
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (mine.rendered));
+
+        if (reader == nullptr || reader->sampleRate <= 0.0)
+            return {};
+
+        const auto slots = (size_t) std::ceil (seconds / spaceStep) + 1;
+        const auto empty = [slots] { return Space { std::vector<float> (slots), std::vector<float> (slots) }; };
+        Space a = empty(), b = empty();
+
+        // With an "Igualar" reverb already there, its room stays and only its amount is adjusted.
+        const auto current = mine.matchValues["reverb"];
+        std::vector<RoomTrial> trials, none;
+
+        for (double room : { 0.4, 0.55, 0.7, 0.82 })
+            if (! current.isObject())
+                trials.emplace_back (room);
+
+        if (current.isObject())
+            trials.emplace_back ((double) current["room"]);
+
+        for (auto& t : trials)
+            t.space = empty();
+
+        measureSpace (*reader, 0, reader->lengthInSamples, 0.0, a, trials, cancelled);
+
+        for (auto& c : stem.clips)
+            if (auto r = std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (c.file)); r != nullptr && r->sampleRate > 0.0)
+                measureSpace (*r, (juce::int64) (c.offset * r->sampleRate), (juce::int64) (c.length * r->sampleRate), c.start, b, none, cancelled);
+
+        if (cancelled)
+            return {};
+
+        const auto levelsA = spaceLevels (a), levelsB = spaceLevels (b);
+        const auto endsA = phraseEnds (levelsA), endsB = phraseEnds (levelsB);
+        double midTail = 0.0, sideTail = 0.0;
+
+        for (auto i : endsB)
+            for (size_t k = i + 20; k < i + 60; ++k)
+            {
+                midTail += b.mid[k];
+                sideTail += b.side[k];
+            }
+
+        const bool sides = sideTail > midTail * 0.25;   // the record's ambience is stereo (nearly always)
+        const auto mineTail = tailsAt (endsA, a, nullptr, 0.0, sides), stemTail = tailsAt (endsB, b, nullptr, 0.0, sides);
+
+        // The room and the amount that leave my phrases ringing like the singer's.
+        double bestRoom = trials.front().room, bestWet = 0.0, bestError = 1.0e9;
+        const RoomTrial* best = nullptr;
+
+        if (endsA.size() >= 4 && endsB.size() >= 4)
+            for (auto& t : trials)
+                for (int k = 0; k <= 35; ++k)
+                {
+                    const auto tail = tailsAt (endsA, a, &t.space, k * k * 1.0e-4, sides);
+                    const auto x = tail.early - stemTail.early, y = tail.late - stemTail.late;
+
+                    if (const auto error = x * x + y * y; error < bestError - 0.01)
+                    {
+                        bestError = error;
+                        bestRoom = t.room;
+                        bestWet = k * 0.01;
+                        best = &t;
+                    }
+                }
+
+        // Width, only while both are singing loud: between phrases it is all reverb.
+        const auto loudA = loudLevel (levelsA), loudB = loudLevel (levelsB);
+        double midA = 0.0, sideA = 0.0, midWet = 0.0, sideWet = 0.0, midB = 0.0, sideB = 0.0;
+
+        for (size_t i = 0; i < slots; ++i)
+        {
+            if (levelsA[i] < loudA - 8.0)
+                continue;
+
+            midA += a.mid[i];
+            sideA += a.side[i];
+
+            if (best != nullptr)
+            {
+                midWet  += best->space.mid[i] * bestWet * bestWet;
+                sideWet += best->space.side[i] * bestWet * bestWet;
+            }
+
+            if (levelsB[i] >= loudB - 8.0)
+            {
+                midB += b.mid[i];
+                sideB += b.side[i];
+            }
+        }
+
+        const auto widthDb = [] (double side, double mid) { return round1 (juce::jlimit (-40.0, 6.0, powerToDb ((side + 1.0e-12) / (mid + 1.0e-12)))); };
+        juce::var doubler;
+
+        if (midA > 0.0 && midB > 0.0)
+        {
+            // Two copies at the sides, unrelated to the centre, put half of their power on each axis.
+            const auto target = std::min (0.6, sideB / midB);
+            const auto change = 2.0 * (target * (midA + midWet) - (sideA + sideWet)) / ((midA + midWet) * (1.0 - target));
+            const auto now = mine.matchValues["doubler"];
+            const double level = now.isObject() ? (double) now["level"] : 0.0;
+            doubler = std::round (juce::jlimit (0.0, 0.8, std::sqrt (std::max (0.0, level * level + change))) * 100.0) / 100.0;
+        }
+
+        return makeObject ({ { "phrases", std::min (mineTail.phrases, stemTail.phrases) },
+                             { "mineTail", juce::Array<juce::var> ({ round1 (mineTail.early), round1 (mineTail.late) }) },
+                             { "stemTail", juce::Array<juce::var> ({ round1 (stemTail.early), round1 (stemTail.late) }) },
+                             { "mineWidth", midA > 0.0 ? juce::var (widthDb (sideA, midA)) : juce::var() },
+                             { "stemWidth", midB > 0.0 ? juce::var (widthDb (sideB, midB)) : juce::var() },
+                             { "room", bestRoom }, { "wet", bestWet }, { "doubler", doubler } });
     }
 
     /** Muted tracks (and a failed render): read the clips' files with the fader applied, no pedals.
@@ -764,10 +1073,25 @@ namespace
         if (v.hasProperty ("wet"))  r.wetParam->setParameter      (juce::jlimit (0.0f, 1.0f, toFloat (v["wet"])),  juce::sendNotification);
     }
 
-    /** What the "Que suene como la original" pedals hold now: { eq, reverb } (each one or void). */
+    juce::var readDoubler (room99::fx::DoublerPlugin& d)
+    {
+        const auto two = [] (float v) { return std::round (v * 100.0f) / 100.0; };
+        return makeObject ({ { "level", two (d.level->getCurrentValue()) }, { "width", two (d.width->getCurrentValue()) },
+                             { "delay", round1 (d.delay->getCurrentValue()) }, { "centre", two (d.centre->getCurrentValue()) } });
+    }
+
+    void writeDoubler (room99::fx::DoublerPlugin& d, const juce::var& v)
+    {
+        if (v.hasProperty ("level"))  d.level->setParameter  (juce::jlimit (0.0f, 1.0f,  toFloat (v["level"])),  juce::sendNotification);
+        if (v.hasProperty ("width"))  d.width->setParameter  (juce::jlimit (0.0f, 1.0f,  toFloat (v["width"])),  juce::sendNotification);
+        if (v.hasProperty ("delay"))  d.delay->setParameter  (juce::jlimit (8.0f, 40.0f, toFloat (v["delay"])),  juce::sendNotification);
+        if (v.hasProperty ("centre")) d.centre->setParameter (juce::jlimit (0.0f, 1.0f,  toFloat (v["centre"])), juce::sendNotification);
+    }
+
+    /** What the "Que suene como la original" pedals hold now: { eq, reverb, doubler } (each one or void). */
     juce::var matchValuesOf (te::AudioTrack& track)
     {
-        juce::var eqValues, reverbValues;
+        juce::var eqValues, reverbValues, doublerValues;
 
         for (auto* p : track.pluginList)
         {
@@ -780,9 +1104,13 @@ namespace
             if (tag == "matchverb")
                 if (auto* r = dynamic_cast<te::ReverbPlugin*> (p))
                     reverbValues = readReverb (*r);
+
+            if (tag == "matchdouble")
+                if (auto* d = dynamic_cast<room99::fx::DoublerPlugin*> (p))
+                    doublerValues = readDoubler (*d);
         }
 
-        return makeObject ({ { "eq", eqValues }, { "reverb", reverbValues } });
+        return makeObject ({ { "eq", eqValues }, { "reverb", reverbValues }, { "doubler", doublerValues } });
     }
 
     /** threshold in dB, ratio as "N:1" (100 = limiter, ∞:1), attack/release in ms, output in dB. */
@@ -1000,7 +1328,7 @@ namespace
                                    { "mineCorrelation", std::round (t.stereo.correlation() * 100.0) / 100.0 },
                                    { "stemCorrelation", std::round (stem.stereo.correlation() * 100.0) / 100.0 },
                                    { "mineDecay", round1 (metrics[i].decay) }, { "stemDecay", round1 (metrics[s].decay) },
-                                   { "current", t.matchValues } }));
+                                   { "space", t.space }, { "current", t.matchValues } }));
         }
 
         return out;
@@ -1432,7 +1760,28 @@ namespace
             juce::String reverbText = text ("—");
             bool reverbOk = true;
 
-            if (mineDecay > 0.0 && stemDecay > 0.0)
+            const auto space = m["space"];
+            const bool hearsTails = space.isObject() && (int) space["phrases"] >= 4;
+
+            if (hearsTails)
+            {
+                // A voice: what is left ringing at the end of its phrases, against the singer's.
+                const auto base = current["reverb"];
+                const double baseWet = base.isObject() ? (double) base["wet"] : 0.0, extra = space["wet"];
+                const double dry = (((double) space["stemTail"][0] - (double) space["mineTail"][0])
+                                    + ((double) space["stemTail"][1] - (double) space["mineTail"][1])) * 0.5;
+                reverbOk = std::abs (dry) < 3.0 || (dry > 0.0 && extra < 0.02);
+                reverbText = reverbOk ? text ("igual") : dry > 0.0 ? text ("más seco") : text ("más húmedo");
+
+                if (! reverbOk && (dry > 0.0 || base.isObject()))
+                {
+                    const double wet = dry > 0.0 ? std::sqrt (baseWet * baseWet + extra * extra) : baseWet * std::pow (10.0, dry / 20.0);
+                    ++changes;
+                    reverbPlan = makeObject ({ { "room", space["room"] }, { "base", baseWet },
+                                               { "delta", std::round ((std::min (0.4, wet) - baseWet) * 100.0) / 100.0 } });
+                }
+            }
+            else if (mineDecay > 0.0 && stemDecay > 0.0)
             {
                 const double dry = mineDecay - stemDecay;   // > 0: mine is drier
                 const auto base = current["reverb"];
@@ -1446,6 +1795,27 @@ namespace
                     reverbPlan = makeObject ({ { "room", base.isObject() ? (double) base["room"] : 0.45 },
                                                { "base", baseWet },
                                                { "delta", std::round (juce::jlimit (-baseWet, 0.3, dry * 0.02) * 100.0) / 100.0 } });
+                }
+            }
+
+            // Width of a voice: most records double it or open it to the sides, and a take is mono.
+            juce::var doublerPlan;
+            juce::String widthText;
+            bool widthOk = true;
+
+            if (space.isObject() && ! space["doubler"].isVoid() && ! space["stemWidth"].isVoid())
+            {
+                const double wider = (double) space["stemWidth"] - (double) space["mineWidth"], level = space["doubler"];
+                const auto base = current["doubler"];
+                const double baseLevel = base.isObject() ? (double) base["level"] : 0.0;
+                widthOk = std::abs (wider) < 2.5;
+                widthText = widthOk ? text ("igual") : wider > 0.0 ? text ("cerrada") : text ("abierta");
+
+                if (! widthOk && std::abs (level - baseLevel) >= 0.05)   // else the room alone opens it enough
+                {
+                    ++changes;
+                    doublerPlan = makeObject ({ { "values", base.isObject() ? base : makeObject ({ { "width", 1.0 }, { "delay", 18.0 }, { "centre", 1.0 } }) },
+                                                { "base", baseLevel }, { "delta", std::round ((level - baseLevel) * 100.0) / 100.0 } });
                 }
             }
 
@@ -1492,8 +1862,12 @@ namespace
             juce::Array<juce::var> metrics;
             metrics.add (metricVar ("Volumen", volumeText, volumeOk));
             metrics.add (metricVar ("Brillo", brightOk ? text ("igual") : signedNumber (bright, 0) + " dB", brightOk));
-            metrics.add (metricVar ("Reverb", reverbText, reverbOk));
-            metrics.add (metricVar ("Lugar", placeText (stemPlace, stemCorr), placeOk));
+            metrics.add (metricVar (hearsTails ? "Ambiente" : "Reverb", reverbText, reverbOk));
+
+            if (widthText.isNotEmpty() && placeOk)   // four readings fit: the place only when it is off
+                metrics.add (metricVar ("Anchura", widthText, widthOk));
+            else
+                metrics.add (metricVar ("Lugar", placeText (stemPlace, stemCorr), placeOk));
 
             out.add (makeObject ({ { "id", "match:" + m["trackId"].toString() }, { "trackId", m["trackId"] },
                                    { "title", m["name"] }, { "role", m["role"] }, { "versus", m["stemName"] }, { "stem", m["stem"] },
@@ -1502,7 +1876,7 @@ namespace
                                                                        round1 (diff[3]), round1 (diff[4]), round1 (diff[5]) }) },
                                    { "metrics", metrics }, { "changes", changes },
                                    { "plan", makeObject ({ { "eq", eqPlan }, { "volume", volumePlan },
-                                                           { "reverb", reverbPlan }, { "pan", panPlan } }) } }));
+                                                           { "reverb", reverbPlan }, { "doubler", doublerPlan }, { "pan", panPlan } }) } }));
         }
 
         return out;
@@ -2147,7 +2521,35 @@ void Assistant::step()
     if (r->next < r->tracks.size() || r->active > 0)
         return;   // the rest start as these finish
 
-    // 2. The mix bus, before the master plugins.
+    // 2. The space around each voice, against the singer's alone (its reverb and how wide it is)...
+    if (! r->mixStarted)
+    {
+        const TrackData* singer = nullptr;
+
+        for (auto& t : r->tracks)
+            if (t.stem == "voz" && ! t.clips.empty())
+                singer = &t;
+
+        for (size_t i = 0; singer != nullptr && i < r->tracks.size(); ++i)
+        {
+            auto& t = r->tracks[i];
+
+            if (t.kind != "mine" || t.role != "vocal" || ! t.audible || t.rendered == juce::File())
+                continue;
+
+            ++r->active;
+
+            pool.addJob ([weak = std::weak_ptr<Run> (r), i, singer, &formats]
+            {
+                if (auto job = weak.lock(); job != nullptr && ! job->cancelled)
+                    job->tracks[i].space = compareSpace (job->tracks[i], *singer, job->seconds, formats, job->cancelled);
+
+                continueLater (weak, -4);
+            });
+        }
+    }
+
+    // ...while the mix bus is measured, before the master plugins.
     if (! r->mixStarted)
     {
         r->mixStarted = true;
@@ -2401,7 +2803,7 @@ juce::var Assistant::applyOne (const juce::var& a)
 
         const auto type = a["type"].toString();
 
-        if (type != "eq" && type != "compressor" && type != "reverb")
+        if (type != "eq" && type != "compressor" && type != "reverb" && type != "doubler")
             return makeError (text ("Ese pedal no lo sé poner."));
 
         juce::var undo;
@@ -2415,6 +2817,8 @@ juce::var Assistant::applyOne (const juce::var& a)
                 undo = pedalPayload (trackId, "compressor", tag.toRawUTF8(), readCompressor (*comp));
             else if (auto* verb = dynamic_cast<te::ReverbPlugin*> (plugin))
                 undo = pedalPayload (trackId, "reverb", tag.toRawUTF8(), readReverb (*verb));
+            else if (auto* doubler = dynamic_cast<room99::fx::DoublerPlugin*> (plugin))
+                undo = pedalPayload (trackId, "doubler", tag.toRawUTF8(), readDoubler (*doubler));
         }
         else
         {
@@ -2423,6 +2827,7 @@ juce::var Assistant::applyOne (const juce::var& a)
 
             const bool rightType = type == "eq"         ? dynamic_cast<te::EqualiserPlugin*> (plugin) != nullptr
                                  : type == "compressor" ? dynamic_cast<te::CompressorPlugin*> (plugin) != nullptr
+                                 : type == "doubler"    ? dynamic_cast<room99::fx::DoublerPlugin*> (plugin) != nullptr
                                                         : dynamic_cast<te::ReverbPlugin*> (plugin) != nullptr;
 
             if (plugin == nullptr || ! rightType || plugin->state.hasProperty (tagProperty))
@@ -2438,10 +2843,13 @@ juce::var Assistant::applyOne (const juce::var& a)
             writeCompressor (*comp, a["values"]);
         else if (auto* verb = dynamic_cast<te::ReverbPlugin*> (plugin))
             writeReverb (*verb, a["values"]);
+        else if (auto* doubler = dynamic_cast<room99::fx::DoublerPlugin*> (plugin))
+            writeDoubler (*doubler, a["values"]);
         else
             return makeError (text ("Ese pedal no es del tipo que esperaba."));
 
-        const auto pedalName = type == "eq" ? juce::String ("EQ") : type == "reverb" ? text ("reverb") : text ("compresor");
+        const auto pedalName = type == "eq" ? juce::String ("EQ") : type == "reverb" ? text ("reverb")
+                               : type == "doubler" ? text ("doblador") : text ("compresor");
 
 
         return makeObject ({ { "ok", true },

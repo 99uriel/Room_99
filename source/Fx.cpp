@@ -6,12 +6,14 @@ namespace room99::fx
 const char* AmpPlugin::xmlTypeName  = "room99amp";
 const char* GatePlugin::xmlTypeName = "room99gate";
 const char* NamPlugin::xmlTypeName  = "room99nam";
+const char* DoublerPlugin::xmlTypeName = "room99doubler";
 
 void registerPlugins (te::Engine& engine)
 {
     engine.getPluginManager().createBuiltInType<AmpPlugin>();
     engine.getPluginManager().createBuiltInType<GatePlugin>();
     engine.getPluginManager().createBuiltInType<NamPlugin>();
+    engine.getPluginManager().createBuiltInType<DoublerPlugin>();
 }
 
 namespace
@@ -358,6 +360,114 @@ void GatePlugin::applyToBuffer (const te::PluginRenderContext& fc)
 
         for (int c = 0; c < numCh; ++c)
             buf.getWritePointer (c, fc.bufferStartSample)[i] *= gainNow;
+    }
+}
+
+//==============================================================================
+DoublerPlugin::DoublerPlugin (te::PluginCreationInfo info)  : Plugin (info)
+{
+    auto attach = [this] (juce::CachedValue<float>& v, te::AutomatableParameter::Ptr& param, const char* id, const juce::String& name,
+                          juce::NormalisableRange<float> range, float def, std::function<juce::String (float)> toText)
+    {
+        v.referTo (state, id, getUndoManager(), def);
+        param = addParam (id, name, range, std::move (toText), {});
+        param->attachToCurrentValue (v);
+    };
+    const auto percent = [] (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; };
+    attach (levelValue,  level,  "level",  "Voces",    { 0.0f, 1.0f }, 0.6f, percent);
+    attach (widthValue,  width,  "width",  "Apertura", { 0.0f, 1.0f }, 1.0f, percent);
+    attach (delayValue,  delay,  "delay",  "Desfase",  { 8.0f, 40.0f }, 18.0f,
+            [] (float v) { return juce::String (juce::roundToInt (v)) + " ms"; });
+    attach (centreValue, centre, "centre", "Centro",   { 0.0f, 1.0f }, 1.0f, percent);
+}
+
+DoublerPlugin::~DoublerPlugin()
+{
+    notifyListenersOfDeletion();
+    for (auto* p : { level.get(), width.get(), delay.get(), centre.get() })
+        p->detachFromCurrentValue();
+}
+
+void DoublerPlugin::initialise (const te::PluginInitialisationInfo& info)
+{
+    sampleRate = info.sampleRate;
+    line.assign ((size_t) std::ceil (0.07 * sampleRate) + 8, 0.0f);   // 40 ms x 1.35 for the right copy, plus the drift
+
+    for (auto* s : { &levelNow, &widthNow, &centreNow })
+        s->reset (sampleRate, 0.03);
+
+    delayNow.reset (sampleRate, 0.25);
+    levelNow.setCurrentAndTargetValue (level->getCurrentValue());
+    widthNow.setCurrentAndTargetValue (width->getCurrentValue());
+    centreNow.setCurrentAndTargetValue (centre->getCurrentValue());
+    delayNow.setCurrentAndTargetValue (delay->getCurrentValue());
+    reset();
+}
+
+void DoublerPlugin::reset()
+{
+    std::fill (line.begin(), line.end(), 0.0f);
+    writePos = 0;
+    bodyState[0] = bodyState[1] = 0.0f;
+    phase[0] = 0.0; phase[1] = 1.9; phase[2] = 3.3; phase[3] = 0.7;
+}
+
+float DoublerPlugin::copyAt (float samplesAgo) const
+{
+    const int size = (int) line.size(), whole = (int) samplesAgo;
+    const float t = samplesAgo - (float) whole;
+    const auto at = [this, size, whole] (int k) { auto i = writePos - whole - k; return line[(size_t) (i < 0 ? i + size : i)]; };
+    const float a = at (-1), b = at (0), c = at (1), d = at (2);          // cubic: linear would dull the highs
+    return b + 0.5f * t * (c - a + t * (2.0f * a - 5.0f * b + 4.0f * c - d + t * (3.0f * (b - c) + d - a)));
+}
+
+void DoublerPlugin::applyToBuffer (const te::PluginRenderContext& fc)
+{
+    if (fc.destBuffer == nullptr || line.empty() || fc.destBuffer->getNumChannels() < 2)
+        return;
+
+    SCOPED_REALTIME_CHECK
+    const juce::ScopedNoDenormals noDenormals;
+    auto* l = fc.destBuffer->getWritePointer (0, fc.bufferStartSample);
+    auto* r = fc.destBuffer->getWritePointer (1, fc.bufferStartSample);
+    levelNow.setTargetValue (level->getCurrentValue());
+    widthNow.setTargetValue (width->getCurrentValue());
+    centreNow.setTargetValue (centre->getCurrentValue());
+    delayNow.setTargetValue (delay->getCurrentValue());
+
+    // Each copy wanders up to 2 ms with two slow, unrelated waves: some 5 cents sharp and flat.
+    const double hz[4] = { 0.31, 0.83, 0.37, 0.71 };
+    const float depth[4] = { 1.3f, 0.6f, 1.2f, 0.7f };
+    const float ms = (float) sampleRate * 0.001f;
+    const float body = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 150.0f / (float) sampleRate);
+
+    for (int i = 0; i < fc.bufferNumSamples; ++i)
+    {
+        line[(size_t) writePos] = 0.5f * (l[i] + r[i]);
+
+        const float g = levelNow.getNextValue(), w = widthNow.getNextValue(), c = centreNow.getNextValue();
+        const float late = delayNow.getNextValue();
+        float copy[2];
+
+        for (int k = 0; k < 2; ++k)
+        {
+            const float drift = depth[k * 2] * (float) std::sin (phase[k * 2]) + depth[k * 2 + 1] * (float) std::sin (phase[k * 2 + 1]);
+            copy[k] = copyAt ((late * (k == 0 ? 1.0f : 1.35f) + drift) * ms);
+            bodyState[k] += body * (copy[k] - bodyState[k]);
+            copy[k] -= bodyState[k];                                       // the low end stays in the centre
+        }
+
+        for (int k = 0; k < 4; ++k)
+            if ((phase[k] += juce::MathConstants<double>::twoPi * hz[k] / sampleRate) > juce::MathConstants<double>::twoPi)
+                phase[k] -= juce::MathConstants<double>::twoPi;
+
+        const float near = 0.5f + 0.5f * w, far = 0.5f - 0.5f * w;
+        const float loud = 1.0f / std::sqrt (std::max (0.01f, c * c + g * g * (near * near + far * far)));   // same volume as without it
+        l[i] = loud * (c * l[i] + g * (near * copy[0] + far * copy[1]));
+        r[i] = loud * (c * r[i] + g * (near * copy[1] + far * copy[0]));
+
+        if (++writePos == (int) line.size())
+            writePos = 0;
     }
 }
 }

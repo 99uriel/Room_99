@@ -213,6 +213,11 @@ svg{display:block}
 .trk.quiet .clip{opacity:.35}
 .clip{position:absolute;top:0;bottom:0;border-radius:3px;overflow:hidden;background:var(--b);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 -2px 0 rgba(0,0,0,.2);cursor:pointer}
 .clip:hover{filter:brightness(1.05)}
+.eg{position:absolute;top:0;bottom:0;width:9px;cursor:ew-resize}   /* orillas para recortar: debajo del nombre y del botón de tomas */
+.eg.l{left:0}.eg.r{right:0}
+.eg:after{content:"";position:absolute;top:26%;bottom:14%;left:3px;width:3px;border-radius:2px;background:#fff1da;opacity:0;transition:opacity .12s}
+.clip:hover .eg:after,.clip.s .eg:after{opacity:.75}
+@container (max-width:30px){.eg{width:4px}.eg:after{left:1px;width:2px}}
 .clip.s:after{content:"";position:absolute;inset:0;border:2px solid #fff1da;border-radius:3px;pointer-events:none}
 .clip canvas{position:absolute;left:0;top:21px;width:100%;height:calc(100% - 26px);pointer-events:none}   /* sin margen: la onda cae exacta bajo la regla */
 .clip[hidden]{display:none}

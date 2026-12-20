@@ -120,4 +120,41 @@ namespace room99::fx
         int holdLeft = 0;
         bool open = false;
     };
+
+    /*  Doblador: two late copies of the track, one on each side, as if it had been sung three times.
+        Each copy drifts a little in time (and so in pitch) on its own, so they never sound like an echo. */
+    class DoublerPlugin  : public te::Plugin
+    {
+    public:
+        DoublerPlugin (te::PluginCreationInfo);
+        ~DoublerPlugin() override;
+
+        static const char* xmlTypeName;
+        static const char* getPluginName()                  { return "Doblador"; }
+
+        juce::String getName() const override               { return "Doblador"; }
+        juce::String getPluginType() override               { return xmlTypeName; }
+        juce::String getShortName (int) override            { return "Doble"; }
+        juce::String getSelectableDescription() override    { return getName(); }
+        int getNumOutputChannelsGivenInputs (int) override  { return 2; }
+        BusLayout getBusses() const override                { return BusLayout::singleStereoInOut(); }
+        double getTailLength() const override               { return 0.07; }
+
+        void initialise (const te::PluginInitialisationInfo&) override;
+        void deinitialise() override {}
+        void reset() override;
+        void applyToBuffer (const te::PluginRenderContext&) override;
+
+        juce::CachedValue<float> levelValue, delayValue, widthValue, centreValue;
+        te::AutomatableParameter::Ptr level, delay, width, centre;
+
+    private:
+        double sampleRate = 48000.0;
+        std::vector<float> line;        // the last moments of the track, in mono
+        int writePos = 0;
+        double phase[4] {};             // two slow drifts per copy
+        float bodyState[2] {};
+        juce::SmoothedValue<float> levelNow, delayNow, widthNow, centreNow;
+        float copyAt (float samplesAgo) const;
+    };
 }
