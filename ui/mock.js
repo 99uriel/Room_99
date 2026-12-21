@@ -257,7 +257,7 @@ export function createMock(emit) {
     deleteProject(n) { const i = projects.findIndex((p) => p.name === n); if (i >= 0) projects.splice(i, 1); return api.listProjects(); },
     newProject(n) { n = n || 'Nuevo cover'; projects.unshift({ name: n, modified: Date.now() }); st.session.name = n; return st; },
     transport,
-    setTrack(id, prop, value) {
+    setTrack(id, prop, value, compact = false) {
       const t = findTrack(id);
       if (!t) throw new Error('No existe la pista ' + id);
       switch (prop) {
@@ -271,6 +271,7 @@ export function createMock(emit) {
         case 'name': { const n = String(value || '').trim(); if (n) t.name = n.slice(0, 40); break; }
         default: throw new Error('Propiedad desconocida: ' + prop);
       }
+      if (compact && (prop === 'volume' || prop === 'pan')) return { id, [prop]: t[prop] };
       return t;
     },
     addDrumTrack() { return clone(st); },

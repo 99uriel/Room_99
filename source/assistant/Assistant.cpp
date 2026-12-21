@@ -92,7 +92,7 @@ namespace
     using Frames = std::vector<Frame>;
 
     //==============================================================================
-    /** Transposed direct form II biquad on doubles (a0 normalised to 1). Same as Export.cpp. */
+    /** Transposed direct form II biquad on doubles (a0 normalised to 1). Same as Loudness.cpp. */
     struct Biquad
     {
         double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
@@ -107,7 +107,7 @@ namespace
         }
     };
 
-    /** The BS.1770-4 K-weighting filter for any sample rate (the derivation Export.cpp uses). */
+    /** The BS.1770-4 K-weighting filter for any sample rate (the derivation Loudness.cpp uses). */
     struct KWeighting
     {
         explicit KWeighting (double sampleRate)
@@ -757,9 +757,8 @@ namespace
         t.rendered = file;
     }
 
-    /** Sums the rendered (audible) tracks into the mix before the master plugins, writes it to a
-        float WAV so exporter::measure() can give its loudness and true peak, and analyses it. */
-    void mixDown (std::vector<TrackData>& tracks, MixData& mix, const juce::File& folder, double sampleRate,
+    /** Analyse and meter each block as it is mixed, without writing and rereading a float WAV. */
+    void mixDown (std::vector<TrackData>& tracks, MixData& mix, double sampleRate,
                   juce::AudioFormatManager& formats, const std::atomic<bool>& cancelled)
     {
         const juce::ScopedNoDenormals noDenormals;
@@ -785,18 +784,7 @@ namespace
         if (mix.empty)
             return;
 
-        const auto mixFile = folder.getChildFile ("mezcla.wav");
-        juce::WavAudioFormat wav;
-        std::unique_ptr<juce::OutputStream> stream = mixFile.createOutputStream();
-        std::unique_ptr<juce::AudioFormatWriter> writer;
-
-        if (stream != nullptr)
-            writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions{}
-                                                      .withSampleRate (sampleRate)
-                                                      .withNumChannels (2)
-                                                      .withBitsPerSample (32)
-                                                      .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
-
+        exporter::LoudnessMeter meter (sampleRate, 2);
         constexpr int chunk = 16384;
         juce::AudioBuffer<float> sum (2, chunk), part (2, chunk);
         FrameAnalyser analyser (mix.frames, sampleRate, 0);
@@ -808,6 +796,9 @@ namespace
 
             for (auto& reader : readers)
             {
+                if (pos >= reader->lengthInSamples)
+                    continue;
+
                 const bool stereo = reader->numChannels > 1;
                 reader->read (&part, 0, n, pos, true, stereo);
 
@@ -815,21 +806,18 @@ namespace
                 sum.addFrom (1, 0, part, stereo ? 1 : 0, 0, n);
             }
 
-            if (writer != nullptr)
-                writer->writeFromAudioSampleBuffer (sum, 0, n);
+            meter.process (sum, n);
 
             analyser.process (sum.getReadPointer (0), sum.getReadPointer (1), n);
         }
 
         analyser.finish();
-        writer.reset();   // flushes the file
-
         if (! cancelled)
-            mix.pre = exporter::measure (mixFile);
+            mix.pre = meter.finish();
     }
 
     //==============================================================================
-    /** Gated integrated loudness (BS.1770-4) from 100 ms frames, as in Export.cpp. */
+    /** Gated integrated loudness (BS.1770-4) from 100 ms frames, as in Loudness.cpp. */
     double integratedLoudness (const Frames& frames)
     {
         std::vector<double> blocks;
@@ -2560,7 +2548,7 @@ void Assistant::step()
         {
             if (auto job = weak.lock(); job != nullptr && ! job->cancelled)
             {
-                mixDown (job->tracks, job->mix, job->folder, job->sampleRate, formats, job->cancelled);
+                mixDown (job->tracks, job->mix, job->sampleRate, formats, job->cancelled);
 
                 if (job->masterNeutral)
                     job->mix.post = job->mix.pre;   // nothing on the master: the export sounds the same
@@ -2772,7 +2760,7 @@ juce::var Assistant::applyOne (const juce::var& a)
 
         const bool isVolume = prop == "volume";
         const auto old = isVolume ? (double) vp->getVolumeDb() : (double) vp->getPan();
-        session.setTrack (trackId, prop, value);
+        session.setTrack (trackId, prop, value, true);
 
         const auto now = isVolume ? signedNumber (vp->getVolumeDb()) + " dB" : panText (vp->getPan());
 

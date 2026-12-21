@@ -47,7 +47,7 @@ public:
     juce::var getTransport();
 
     juce::var transport (const juce::String& action, const juce::var& a, const juce::var& b, const juce::var& c);
-    juce::var setTrack (const juce::String& trackId, const juce::String& prop, const juce::var& value);
+    juce::var setTrack (const juce::String& trackId, const juce::String& prop, const juce::var& value, bool compact = false);
     juce::var addTrack (const juce::String& name);
     juce::var removeTrack (const juce::String& trackId);
     juce::var setInput (const juce::String& inputName);
@@ -145,6 +145,7 @@ private:
     room99::Tuner tuner { engine };
     std::unique_ptr<te::Edit> edit;
     juce::File sessionFolder;
+    int sessionGeneration = 0;   // also changes when restoring a backup with the same name and clip IDs
 
     juce::String currentInput;          // Tracktion's device name, e.g. "Input channel 1"
     te::EditItemID armedTrackId;        // the track the user armed, kept across device changes

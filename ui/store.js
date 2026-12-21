@@ -21,14 +21,18 @@ export const hooks = {
   flushPending: () => {},
 };
 
-export function trackById(id) {
-  const st = store.state;
-  return (st && id != null && st.tracks.find((t) => t.id === id)) || null;
+// Se reconstruyen al recibir el estado, una vez por edición. El zoom y el arrastre
+// consultan cada clip varias veces por cuadro y necesitan los objetos de este estado.
+const tracks = new Map(), clips = new Map();
+export function setState(st) {
+  store.state = st;
+  tracks.clear();
+  clips.clear();
+  for (const track of st.tracks) {
+    tracks.set(track.id, track);
+    for (const clip of track.clips) clips.set(clip.id, { track, clip });
+  }
 }
 
-export function clipById(id) {
-  const st = store.state;
-  if (!st || id == null) return null;
-  for (const t of st.tracks) for (const c of t.clips) if (c.id === id) return { track: t, clip: c };
-  return null;
-}
+export function trackById(id) { return tracks.get(id) ?? null; }
+export function clipById(id) { return clips.get(id) ?? null; }

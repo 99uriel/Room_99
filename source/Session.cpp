@@ -486,6 +486,7 @@ void Session::shutdown()
 //==============================================================================
 void Session::openSession (const juce::File& folder)
 {
+    ++sessionGeneration;
     sessionFolder = folder;
     sessionFolder.getChildFile ("grabaciones").createDirectory();
     sessionFolder.getChildFile ("originales").createDirectory();
@@ -917,19 +918,22 @@ juce::var Session::getState()
     for (auto t : te::getAudioTracks (*edit))
         tracks.add (trackToVar (*t));
 
+    const auto* maqueta = maquetaTrack();
+    const auto [pitch, speed] = originalSettings();
     return makeObject ({ { "session",      makeObject ({ { "name", sessionFolder.getFileName() },
+                                                         { "generation", sessionGeneration },
                                                          { "folder", sessionFolder.getFullPathName() } }) },
                          { "length",       std::max (60.0, std::ceil (edit->getLength().inSeconds()) + 5.0) },
                          { "transport",    getTransport() },
                          { "tracks",       tracks },
-                         { "maqueta",      maquetaTrack() != nullptr ? juce::var (maquetaTrack()->itemID.toString()) : juce::var() },
+                         { "maqueta",      maqueta != nullptr ? juce::var (maqueta->itemID.toString()) : juce::var() },
                          { "separator",    room99::drums::separatorInstalled() },
                          { "inputs",       inputNames() },
                          { "currentInput", currentInput.isEmpty() ? juce::String() : inputDisplayName (currentInput) },
                          { "singMode",     singMode },
                          { "metronome",    metronomeToVar() },
-                         { "original",     makeObject ({ { "pitch", (double) originalSettings().first },
-                                                         { "speed", originalSettings().second } }) },
+                         { "original",     makeObject ({ { "pitch", (double) pitch },
+                                                         { "speed", speed } }) },
                          { "master",       room99::master::get (*edit) },
                          { "device",       deviceToVar() } });
 }
@@ -1008,7 +1012,7 @@ juce::var Session::transport (const juce::String& action, const juce::var& a, co
     return getTransport();
 }
 
-juce::var Session::setTrack (const juce::String& trackId, const juce::String& prop, const juce::var& value)
+juce::var Session::setTrack (const juce::String& trackId, const juce::String& prop, const juce::var& value, bool compact)
 {
     auto t = findTrack (trackId);
 
@@ -1064,6 +1068,16 @@ juce::var Session::setTrack (const juce::String& trackId, const juce::String& pr
     }
 
     markChanged();
+    // A drag can send one change per frame. Avoid enumerating clips and MIDI notes for each one.
+    if (compact && (prop == "volume" || prop == "pan"))
+    {
+        auto vp = t->getVolumePlugin();
+        if (prop == "volume")
+            return makeObject ({ { "id", trackId }, { "volume", vp != nullptr ? (double) vp->getVolumeDb() : 0.0 } });
+
+        return makeObject ({ { "id", trackId }, { "pan", vp != nullptr ? (double) vp->getPan() : 0.0 } });
+    }
+
     return trackToVar (*t);
 }
 
@@ -1540,13 +1554,14 @@ void Session::analyzeSong (std::function<void (juce::var)> done)
     const double speed = originalSettings().second;
     const juce::String drumWords[] = { "bater", "drum", "perc" };
     std::vector<room99::drums::Source> sources;
+    const auto* songTrack = maquetaTrack();
 
     for (auto t : te::getAudioTracks (*edit))
     {
         // the AI drum stem stays muted (it's already inside the song) but the drummer still hears it
         const auto stemName = t->state.getProperty (stemProperty).toString();
         const bool stem = stemName.isNotEmpty(), drumStem = stemName == "drums" || stemName == "bateria";
-        const bool maqueta = t == maquetaTrack();
+        const bool maqueta = t == songTrack;
 
         if (t->state.getProperty (kindProperty).toString() != kindOriginal || (stem && ! drumStem) || (t->isMuted (false) && ! stem && ! maqueta))
             continue;

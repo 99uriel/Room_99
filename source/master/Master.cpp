@@ -1,5 +1,5 @@
 #include "Master.h"
-#include "../Export.h"
+#include "../Loudness.h"
 
 namespace room99::master
 {
@@ -350,9 +350,14 @@ namespace
 
             if (m.ok)
             {
-                m.loudness = room99::exporter::measure (*result);
+                // The preset only needs the spectral tilt. Later passes only need LUFS.
                 if (wantTilt)
                     m.tilt = tilt (*result);
+                else
+                {
+                    m.loudness = room99::exporter::measure (*result, room99::exporter::Measurement::lufsOnly);
+                    m.ok = m.loudness.seconds > 0.0;
+                }
             }
 
             juce::MessageManager::callAsync ([job, then, m]
@@ -364,7 +369,7 @@ namespace
         });
     }
 
-    /** 3) with the gain and the limiter on: correct what the limiter took, up to three renders. */
+    /** 3) with the gain and the limiter on: correct what the limiter took, up to four renders. */
     void verifyPass (te::Edit& edit, double before, std::function<void (juce::var)> finish, int pass,
                      float prevGain = 0.0f, double prevLufs = 0.0)
     {
@@ -581,8 +586,8 @@ void calibrate (te::Edit& edit, bool choosePreset, std::function<void (juce::var
         renderSong (edit, false, [&edit, st, verify, fail] (const Measured& f)
         {
             auto* mp = find (edit);
+            if (mp != nullptr) mp->mode = MasterPlugin::normal;
             if (mp == nullptr || ! f.ok) { fail(); return; }
-            mp->mode = MasterPlugin::normal;
 
             const auto& l = f.loudness;
             if (l.lufs <= -99.0) { fail(); return; }
@@ -605,8 +610,8 @@ void calibrate (te::Edit& edit, bool choosePreset, std::function<void (juce::var
     renderSong (edit, true, [&edit, level, fail] (const Measured& f)
     {
         auto* mp = find (edit);
+        if (mp != nullptr) mp->mode = MasterPlugin::normal;
         if (mp == nullptr || ! f.ok) { fail(); return; }
-        mp->mode = MasterPlugin::normal;
 
         const auto t = f.tilt;
         applyPreset (*mp, *findPreset (t < -26.0 ? "brillante" : t > -12.0 ? "calido" : "natural"));

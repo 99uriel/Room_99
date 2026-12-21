@@ -163,7 +163,7 @@ MainComponent::Browser::Options MainComponent::createBrowserOptions()
         })
         .withNativeFunction ("setTrack", [&s] (const Args& a, Completion done)
         {
-            done (s.setTrack (argAt (a, 0).toString(), argAt (a, 1).toString(), argAt (a, 2)));
+            done (s.setTrack (argAt (a, 0).toString(), argAt (a, 1).toString(), argAt (a, 2), (bool) argAt (a, 3)));
         })
         .withNativeFunction ("addTrack", [&s] (const Args& a, Completion done) { done (s.addTrack (argAt (a, 0).toString())); })
         .withNativeFunction ("removeTrack", [&s] (const Args& a, Completion done) { done (s.removeTrack (argAt (a, 0).toString())); })

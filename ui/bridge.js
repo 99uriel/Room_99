@@ -20,8 +20,8 @@ function emitLocal(event, payload) {
 if (!isMock) {
   juce.backend.addEventListener('__juce__complete', (msg) => {
     const { promiseId, result } = msg || {};
-    const resolve = pending.get(promiseId);
-    if (resolve) { pending.delete(promiseId); resolve(result); }
+    const request = pending.get(promiseId);
+    if (request) { pending.delete(promiseId); request.resolve(result); }
   });
 }
 
@@ -34,9 +34,19 @@ export function call(name, ...args) {
   if (isMock) return mockReady.then((m) => m.invoke(name, args));
   return new Promise((resolve) => {
     const resultId = nextId++;
-    pending.set(resultId, resolve);
+    pending.set(resultId, { name, resolve });
     juce.backend.emitEvent('__juce__invoke', { name, params: args, resultId });
   });
+}
+
+// Al cerrar un proyecto, el motor cancela los trabajos de ondas que no han terminado.
+// Liberar también sus promesas y los canvas que conservan sus callbacks.
+export function cancelPeakRequests() {
+  for (const [id, request] of pending) {
+    if (request.name !== 'getPeaks') continue;
+    pending.delete(id);
+    request.resolve([]);
+  }
 }
 
 // Escucha un evento del motor ("tick", "state", "toast", "exportProgress").
