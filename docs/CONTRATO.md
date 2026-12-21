@@ -26,7 +26,7 @@ una simulación en memoria con el mismo contrato, para probar la interfaz sin el
 |---|---|---|
 | `getState` | — | `State` |
 | `transport` | `action`, `a?`, `b?`, `c?` | `Transport` |
-| `setTrack` | `trackId`, `prop`, `value` | `Track` (con `"arm"` el motor además manda `"state"`, porque armar una pista desarma las demás) |
+| `setTrack` | `trackId`, `prop`, `value`, `compact?` | `Track` por defecto. Con `compact=true` para volumen o paneo devuelve solo `{ id, volume }` o `{ id, pan }` con el valor aplicado. Con `"arm"` el motor además manda `"state"`, porque armar una pista desarma las demás. |
 | `addTrack` | `name` | `State` |
 | `removeTrack` | `trackId` | `State` |
 | `importOriginals` | — (abre el selector de archivos; lo que no sea WAV, AIFF, FLAC, Ogg o MP3 **por dentro** se convierte a WAV, `source/Decode.*`) | `State` |
@@ -73,7 +73,7 @@ la entrada actual), `"name"` (texto).
 
 ```ts
 State = {
-  session: { name: string, folder: string },
+  session: { name: string, folder: string, generation?: number }, // cambia al abrir o restaurar, incluso con el mismo nombre
   length: number,                 // segundos de la línea de tiempo (mínimo 60)
   transport: Transport,
   tracks: Track[],                // en orden de arriba a abajo

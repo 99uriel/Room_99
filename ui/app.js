@@ -2,7 +2,7 @@
 
 import { call, on, isMock } from './bridge.js';
 import { $, clamp, fmtTime, toast, openMenu, closeMenu, menuIsFor, dragState } from './kit.js';
-import { store, hooks, trackById, clipById } from './store.js';
+import { store, hooks, setState, trackById, clipById } from './store.js';
 import './controls.js';
 import { ic } from './icons.js';
 import { setLevels, setTape } from './reels.js';
@@ -33,7 +33,7 @@ function applyState(st) {
   st.tracks = st.tracks.filter((t) => !t.stem);
   const mq = st.tracks.find((t) => t.id === st.maqueta);
   if (mq) { mq.maqueta = true; mq.stems = stems; st.tracks = [mq, ...st.tracks.filter((t) => t !== mq)]; }
-  store.state = st;
+  setState(st);
   if (st.transport) Object.assign(store.tick, st.transport);
   if (!trackById(store.selTrack)) {
     const t = st.tracks.find((x) => x.armed) || st.tracks.find((x) => x.kind === 'mine') || st.tracks[0];

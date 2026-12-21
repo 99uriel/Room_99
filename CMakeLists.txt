@@ -71,3 +71,10 @@ target_link_libraries(Room99
 if (MSVC)
     target_compile_options(Room99 PRIVATE /bigobj /utf-8)
 endif()
+
+# Optional offline regression tests. A regular app build skips this target.
+add_executable(Room99AudioTests EXCLUDE_FROM_ALL tests/LoudnessTests.cpp source/Loudness.cpp)
+target_compile_features(Room99AudioTests PRIVATE cxx_std_20)
+target_include_directories(Room99AudioTests PRIVATE source)
+target_compile_definitions(Room99AudioTests PRIVATE JUCE_USE_CURL=0)
+target_link_libraries(Room99AudioTests PRIVATE juce::juce_audio_formats juce::juce_recommended_config_flags)

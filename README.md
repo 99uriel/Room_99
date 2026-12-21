@@ -10,7 +10,7 @@ grabas tu voz o tu guitarra una a la vez encima, le pones pedales y exportas.
 | Motor de audio (grabar, reproducir, plugins VST3) | C++20 con [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) y JUCE 9 | `third_party/tracktion_engine` |
 | Núcleo de la app (sesión, pistas, transporte, medidores) | C++ | `source/Session.*`, `source/MainComponent.*`, `source/Main.cpp` |
 | Pedales (efectos internos y VST3) | C++ | `source/Pedals.*` |
-| Exportar WAV y medir LUFS / pico real | C++ | `source/Export.*` |
+| Exportar WAV y medir LUFS / pico real | C++ | `source/Export.*`, `source/Loudness.*` |
 | Interfaz | HTML, CSS y JavaScript (sin frameworks), dentro de WebView2 | `ui/` |
 | Contrato entre interfaz y motor | — | `docs/CONTRATO.md` |
 | Diseño aprobado ("La cinta") | — | `docs/diseno/cinta/`: `12c-carretes-asomados.png` (Pistas) y `13b-cuaderno-al-lado.png` (Letra) |
@@ -41,6 +41,8 @@ Requiere Visual Studio Build Tools 2019 con C++ (ya instalado) y la CMake portá
 
 La app queda en `build\Release\Room99_artefacts\Release\Room 99.exe`.
 Las sesiones se guardan en `sesiones\` y los datos del WebView en `.datos\`.
+
+Las [pruebas de rendimiento](docs/RENDIMIENTO.md) usan audio sintético y la interfaz de demostración.
 
 ## Licencias
 

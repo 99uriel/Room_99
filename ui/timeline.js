@@ -1,6 +1,6 @@
 // Regla, pistas, clips con forma de onda, bucle y cabezal.
 
-import { call } from './bridge.js';
+import { call, cancelPeakRequests } from './bridge.js';
 import { store, hooks, trackById, clipById } from './store.js';
 import { $, esc, clamp, fmtTime, fmtDb, dbToPos, panHtml, setPan, startDrag, dragState, openMenu, menuIsFor, closeMenu, toast } from './kit.js';
 import { setTrackProp, bindWheel } from './controls.js';
@@ -17,7 +17,7 @@ const pill = $('#loopPill'), lstrip = $('#lstrip'), partsEl = $('#parts'), rph =
 let recEl = null;
 let laneW = 1, sbw = -1, rowH = 0, ticksHtml = '', partsHtml = '', parts = [];
 let trkEls = new Map();        // trackId -> { key, el }: pistas ya construidas; se reutilizan si no cambiaron
-const peakCache = new Map();   // "clipId|largo|offset" -> { n, data, pending }
+const peakCache = new Map();   // clipId -> { key, n, data, pending }
 const waves = new Map();       // clipId -> { cv, sig, data }: el canvas ya pintado; sobrevive a las reconstrucciones
 
 // cada instrumento con su color, según el nombre de la pista: icono, fondo, onda y texto de la etiqueta
@@ -255,7 +255,20 @@ onSeparation(() => renderTracks());
 let viewOf = null;
 export function renderTracks() {
   const st = store.state;
-  if (st.session.name !== viewOf) { viewOf = st.session.name; V.a = V.span = 0; }   // otro proyecto: se ve completo
+  const project = st.session.generation ?? st.session.name;
+  if (project !== viewOf) {
+    if (viewOf != null) cancelPeakRequests();
+    viewOf = project;
+    V.a = V.span = 0;
+    peakCache.clear();
+    waves.clear();
+    trkEls.clear();
+  }
+  // Una entrada por toma actual, incluidas las silenciadas. Soltar recortes anteriores.
+  for (const [id, entry] of peakCache) {
+    const hit = clipById(id);
+    if (!hit || entry.key !== peakKey(hit.clip)) peakCache.delete(id);
+  }
   if (V.a > lengthOf() - spanOf()) V.a = lengthOf() - spanOf();
   const want = st.tracks.some((t) => t.kind === 'original') ? [] : [emptyEl];
   const next = new Map();
@@ -331,12 +344,13 @@ function drawOne({ id, wv, w, h }) {
   }
   const key = peakKey(clip), k = pps(), dpr = window.devicePixelRatio || 1;
   const need = Math.max(4, Math.round((laneW * clip.length) / lengthOf() / 4));   // la onda completa, a lo ancho de la pantalla
-  let e = peakCache.get(key);
+  let e = peakCache.get(id);
   if (!e || (!e.pending && e.n < need * 0.8)) {
-    e = { n: need, data: e ? e.data : null, pending: true };
-    peakCache.set(key, e);
+    e = { key, n: need, data: e ? e.data : null, pending: true };
+    peakCache.set(id, e);
     const entry = e;
     call('getPeaks', clip.id, need).then((data) => {
+      if (peakCache.get(id) !== entry) return;
       entry.pending = false;
       if (Array.isArray(data)) { entry.data = data; entry.n = need; }
       drawWaves([clip.id]);
@@ -352,6 +366,7 @@ function drawOne({ id, wv, w, h }) {
       const za = Math.max(0, a - (b - a) / 2), zb = Math.min(clip.length, b + (b - a) / 2);
       wv.asking = true;
       call('getPeaks', clip.id, Math.max(8, Math.ceil(((zb - za) * k) / 4 * 1.5)), za, zb - za).then((d) => {
+        if (waves.get(id) !== wv) return;
         wv.asking = false;
         if (Array.isArray(d) && d.length) { wv.zoom = { key, a: za, b: zb, k, data: d }; drawWaves([clip.id]); }
       }).catch(() => { wv.asking = false; });

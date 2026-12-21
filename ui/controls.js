@@ -34,14 +34,14 @@ export function setTrackProp(id, prop, value) {
   syncTrack(id);
   hooks.trackChanged(id, prop);
   const key = id + ':' + prop;
-  sendLatest(key, () => call('setTrack', id, prop, value).then((res) => {
+  const compact = prop === 'volume' || prop === 'pan';
+  sendLatest(key, () => call('setTrack', id, prop, value, compact).then((res) => {
     if (!res || res.id !== id || hasNext(key)) return;
     const cur = trackById(id);
     if (!cur) return;
-    // (si ya iba un valor más nuevo en camino, hasNext lo evitó arriba)
-    const { clips, ...rest } = res;
-    Object.assign(cur, rest);
-    if (Array.isArray(clips)) cur.clips = clips;
+    // Incluso si un motor anterior devuelve toda la pista, no pisar otros cambios en vuelo.
+    const field = PROP_FIELD[prop];
+    if (field in res) cur[field] = res[field];
     syncTrack(id);
   }).catch((e) => { console.error(e); toast('El motor no aceptó el cambio', 'error'); }));
 }
