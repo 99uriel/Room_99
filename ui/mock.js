@@ -126,6 +126,7 @@ export function createMock(emit) {
   const available = AVAILABLE.slice();
 
   // pedales por pista
+  let chains = [];
   const pedals = new Map();
   function mkPedal(type) {
     const d = DEFS[type];
@@ -365,6 +366,23 @@ export function createMock(emit) {
     },
     keepTake() { return st; },
     discardCleaned() { return Promise.resolve({ ...st }); },
+    listChains: () => chains.map(({ name, pedals }) => ({ name, pedals })),
+    saveChain(id, name, over) {
+      if (chains.some((c) => c.name === name) && !over) return { exists: true };
+      const list = structuredClone(pedals.get(id) || []);
+      chains = [...chains.filter((c) => c.name !== name), { name, pedals: list.map((p) => p.name), list }];
+      return { list: api.listChains() };
+    },
+    deleteChain(name) { chains = chains.filter((c) => c.name !== name); return api.listChains(); },
+    loadChain(id, name) { const l = structuredClone(chains.find((c) => c.name === name).list); pedals.set(id, l); return l; },
+    saveNow: async () => { await sleep(200); return { saved: Date.now() }; },
+    moveTrack(id, before) {
+      const t = st.tracks.find((x) => x.id === id);
+      st.tracks = st.tracks.filter((x) => x !== t);
+      const i = before ? st.tracks.findIndex((x) => x.id === before) : -1;
+      st.tracks.splice(i < 0 ? st.tracks.length : i, 0, t);
+      return st;
+    },
     applyChain() { return Promise.resolve([]); },
     selectTake(id) {
       for (const t of st.tracks) {
@@ -386,8 +404,10 @@ export function createMock(emit) {
       }
       return st;
     },
-    moveClip(id, d) {
-      const t = st.tracks.find((x) => x.clips.some((c) => c.id === id)), c = t.clips.find((x) => x.id === id);
+    moveClip(id, d, to) {
+      let t = st.tracks.find((x) => x.clips.some((c) => c.id === id));
+      const c = t.clips.find((x) => x.id === id);
+      if (to && to !== t.id) { t.clips = t.clips.filter((x) => x !== c); t = st.tracks.find((x) => x.id === to); t.clips.push(c); }
       const hid = c.start < 1e-4 ? c.offset || 0 : 0, at = c.start - hid + d, nh = Math.max(0, -at);
       c.start = Math.max(0, at); c.offset = (c.offset || 0) - hid + nh; c.length += hid - nh;
       const on = (a, b) => Math.min(a.start + a.length, b.start + b.length) - Math.max(a.start, b.start) > Math.min(2, a.length / 2, b.length / 2);

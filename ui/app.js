@@ -13,7 +13,7 @@ import { toggleAssistant } from './assistant.js';
 import './tuner.js';
 import * as KEY from './key.js';
 import * as LYRICS from './lyrics.js';
-import { undo, redo, syncExtras } from './extras.js';
+import { saveProject, undo, redo, syncExtras } from './extras.js';
 import { watchSong } from './song.js';
 import { openClipDialog } from './clip.js';
 import { syncMaster } from './master.js';
@@ -358,6 +358,7 @@ on('toast', (m) => { if (m && m.message) toast(m.message, m.kind); });
 
 // ── teclado ──
 addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (!e.repeat && !document.getElementById('home').checkVisibility()) saveProject(); return; }
   const tg = e.target;
   if (tg && (tg.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName))) return;
   if ((e.ctrlKey || e.metaKey) && !e.altKey) {

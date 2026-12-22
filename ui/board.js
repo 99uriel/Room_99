@@ -45,7 +45,7 @@ export function renderBoard() {
     return;
   }
   board.innerHTML = `<div class="snd"><svg class="cab" viewBox="0 0 232 236" preserveAspectRatio="none"><path d="M0 168C60 168 90 214 150 206C204 198 190 118 234 118"/></svg>
-  <div class="bh"><small>Sonido de</small><b id="chainName">${esc(t.name)}</b><button class="chainbtn" id="chainPreset" title="Pone una cadena de pedales lista para tu instrumento">Cadena lista ${ic('down')}</button></div></div>
+  <div class="bh"><small>Sonido de</small><b id="chainName">${esc(t.name)}</b><button class="chainbtn" id="chainPreset" title="Guarda estos pedales, pon una cadena tuya o una lista para tu instrumento">Cadenas ${ic('down')}</button></div></div>
 <div class="pscroll" id="pscroll"></div>
 <div class="tail"><svg class="cab" viewBox="0 0 252 236" preserveAspectRatio="none"><path d="M-2 118C54 118 30 206 114 206C202 206 174 118 254 118"/></svg>
   <button class="addp" id="addPedal" title="Agregar pedal">${ic('plus')}</button><div class="nopeds" id="noPeds" hidden>Toca + para poner tu primer pedal</div></div>
@@ -240,22 +240,62 @@ const CHAINS = [
   ['bateria', 'Batería', 'EQ · compresor · reverb'],
   ['piano', 'Piano', 'EQ · compresor · reverb'],
 ];
+const short = (names) => names.slice(0, 3).join(' · ') + (names.length > 3 ? ` y ${names.length - 3} más` : '');
+
+// guardar los pedales de la pista, con sus perillas, para usarlos en otra pista o en otro proyecto
+function saveDialog(tid) {
+  const el = document.createElement('div');
+  el.className = 'clipdlg';
+  el.innerHTML = `<form class="clipbox"><h4>Guardar mi cadena</h4><p class="cr">${esc(pedals.map((p) => p.name).join(' · '))}</p>
+    <p class="hint">Se guarda con las perillas como están. La encuentras en «Cadenas», en cualquier pista y proyecto.</p>
+    <label>Nombre<input maxlength="40" spellcheck="false" value="${esc(trackById(tid)?.name || '')}"></label>
+    <p class="hint" hidden></p><div class="btns"><button type="button" class="btn">Cancelar</button><button class="btn pri">Guardar</button></div></form>`;
+  document.body.appendChild(el);
+  const inp = el.querySelector('input'), msg = el.querySelectorAll('.hint')[1], ok = el.querySelector('.pri');
+  let over = false;
+  const reset = () => { over = false; msg.hidden = true; ok.textContent = 'Guardar'; };
+  inp.addEventListener('input', reset);
+  el.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') el.remove(); });
+  el.querySelector('.btn').onclick = () => el.remove();
+  el.firstElementChild.onsubmit = async (e) => {
+    e.preventDefault();
+    const name = inp.value.trim();
+    if (!name) { inp.focus(); return; }
+    const r = await call('saveChain', tid, name, over).catch(() => null);
+    if (r?.list) { el.remove(); toast(`Cadena «${name}» guardada`); return; }
+    msg.hidden = false;
+    if (r?.exists) { over = true; msg.textContent = 'Ya tienes una cadena con ese nombre. ¿La reemplazo con estos pedales?'; ok.textContent = 'Reemplazar'; } else msg.textContent = r?.error || 'No se pudo guardar la cadena.';
+  };
+  inp.focus();
+  inp.select();
+}
 const low = (l) => l.charAt(0).toLowerCase() + l.slice(1);
-function openChains(btn, tid) {
+async function openChains(btn, tid) {
   if (menuIsFor(btn)) { closeMenu(); return; }
+  const own = await call('listChains').catch(() => []) || [];
   const at = (() => { const r = btn.getBoundingClientRect(); return { x: r.left, y: r.bottom }; })();
-  const put = (k, l) => call('applyChain', tid, k).then((list) => { setPedals(tid, list); toast(`Listo: cadena de ${low(l)}`); });
-  const pick = (k, l) => {
-    if (!pedals.length) { put(k, l); return; }
+  const put = (k, l, mine) => call(mine ? 'loadChain' : 'applyChain', tid, k).then((list) => {
+    if (list?.error) { toast(list.error, 'error'); return; }
+    setPedals(tid, list);
+    toast(mine ? `Listo: tu cadena «${l}»` : `Listo: cadena de ${low(l)}`);
+  });
+  const pick = (k, l, mine) => {
+    if (!pedals.length) { put(k, l, mine); return; }
     openMenu(btn, [
       { text: pedals.length === 1 ? 'Se quita el pedal que tienes ahora en esta pista.' : `Se quitan los ${pedals.length} pedales que tienes ahora en esta pista.` },
-      { label: `Sí, poner cadena de ${low(l)}`, onClick: () => put(k, l) },
+      { label: mine ? `Sí, poner «${l}»` : `Sí, poner cadena de ${low(l)}`, onClick: () => put(k, l, mine) },
       { label: 'Cancelar' },
     ], { at });
   };
   const guitar = (k, l) => openMenu(btn, [{ head: '¿CON QUÉ GUITARRA?' },
     ...[['strat', 'Stratocaster'], ['lespaul', 'Les Paul'], ['tele', 'Telecaster']].map(([g, gl]) => ({ label: gl, onClick: () => pick(`${k}:${g}`, `${l} (${gl})`) }))], { at });
-  openMenu(btn, [{ head: 'CADENA LISTA PARA…' }, ...CHAINS.map(([k, l, d, g]) => ({ label: l, sub: d, keepOpen: !!g, onClick: () => (g ? guitar(k, l) : pick(k, l)) }))], { at });
+  const erase = (n) => openMenu(btn, [{ text: `¿Borrar tu cadena «${n}»? Las pistas que ya la usan no cambian.` },
+    { label: 'Sí, borrar', danger: true, onClick: () => call('deleteChain', n).then(() => toast(`Cadena «${n}» borrada`)) }, { label: 'Cancelar' }], { at });
+  openMenu(btn, [
+    { label: 'Guardar estos pedales…', act: true, disabled: !pedals.length, onClick: () => saveDialog(tid) },
+    ...(own.length ? [{ head: 'MIS CADENAS' }, ...own.map((c) => ({ label: c.name, sub: short(c.pedals), keepOpen: true, onClick: () => { closeMenu(); pick(c.name, c.name, true); } })),
+      { label: 'Borrar una de mis cadenas…', keepOpen: true, onClick: () => openMenu(btn, [{ head: '¿CUÁL BORRO?' }, ...own.map((c) => ({ label: c.name, keepOpen: true, onClick: () => erase(c.name) }))], { at }) }] : []),
+    { head: 'CADENA LISTA PARA…' }, ...CHAINS.map(([k, l, d, g]) => ({ label: l, sub: d, keepOpen: !!g, onClick: () => (g ? guitar(k, l) : pick(k, l)) }))], { at });
 }
 
 // selector de pedales

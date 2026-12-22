@@ -119,7 +119,12 @@ public:
     /** Plays this take only from start to end, over the others. Returns state. */
     juce::var chooseTake (const juce::String& clipId, double start, double end);
     juce::var removeClip (const juce::String& clipId);
-    juce::var moveClip (const juce::String& clipId, double seconds);
+    /** Moves a take in time and, with a track id, to that track (one of the user's own). */
+    juce::var moveClip (const juce::String& clipId, double seconds, const juce::String& toTrackId = {});
+    /** Puts a track right before another one, or last with an empty id. The maqueta always goes first. */
+    juce::var moveTrack (const juce::String& trackId, const juce::String& beforeId);
+    /** The save button: writes the project now, with a copy in respaldos/. done gets { saved (ms) } or { error }. */
+    void saveNow (std::function<void (juce::var)> done);
     juce::var trimClip (const juce::String& clipId, double start, double end);
     juce::var splitClip (const juce::String& clipId, double seconds);
     /** Copies of sesion.tracktionedit in <project>/respaldos, newest first: [{ file, modified }]. */

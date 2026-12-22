@@ -1,5 +1,6 @@
 #include "Pedals.h"
 #include "Fx.h"
+#include "BuildPaths.h"
 
 #include <algorithm>
 #include <array>
@@ -861,6 +862,122 @@ juce::var applyChain (te::AudioTrack& track, const juce::String& instrument)
     }
 
     track.state.setProperty ("room99Instrument", instrument, &track.edit.getUndoManager());
+    return list (track);
+}
+
+//==============================================================================
+namespace
+{
+    const juce::Identifier chainTag ("CADENA"), chainName ("name");
+
+    juce::File chainFolder()                              { return juce::File (ROOM99_ROOT_DIR).getChildFile ("cadenas"); }
+    juce::File chainFile (const juce::String& name)       { return chainFolder().getChildFile (juce::File::createLegalFileName (name.trim()) + ".xml"); }
+
+    juce::ValueTree readChain (const juce::File& file)
+    {
+        if (auto xml = juce::parseXML (file))
+            if (auto v = juce::ValueTree::fromXml (*xml); v.hasType (chainTag))
+                return v;
+        return {};
+    }
+
+    juce::var error (const char* utf8)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("error", juce::String::fromUTF8 (utf8));
+        return juce::var (o);
+    }
+
+    /** Ids belong to the project the chain came from: the engine gives new ones when the pedal is put in. */
+    void forgetIds (juce::ValueTree v)
+    {
+        v.removeProperty (te::IDs::id, nullptr);
+        for (auto child : v) forgetIds (child);
+    }
+}
+
+juce::var listChains()
+{
+    auto files = chainFolder().findChildFiles (juce::File::findFiles, false, "*.xml");
+    std::sort (files.begin(), files.end(), [] (auto& a, auto& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
+    juce::Array<juce::var> all;
+
+    for (auto& f : files)
+        if (auto v = readChain (f); v.isValid())
+        {
+            juce::Array<juce::var> names;
+            for (auto p : v) names.add (p["room99Name"]);
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("name", v[chainName]);
+            o->setProperty ("pedals", names);
+            all.add (juce::var (o));
+        }
+    return all;
+}
+
+juce::var saveChain (te::AudioTrack& track, const juce::String& name, bool overwrite)
+{
+    auto pedals = userPedals (track);
+    if (pedals.empty())
+        return error ("Esta pista no tiene pedales que guardar.");
+    if (juce::File::createLegalFileName (name.trim()).isEmpty())
+        return error ("Ponle un nombre a tu cadena.");
+
+    auto file = chainFile (name);
+    auto* o = new juce::DynamicObject();
+    juce::var result (o);
+
+    if (file.existsAsFile() && ! overwrite)
+    {
+        o->setProperty ("exists", true);
+        return result;
+    }
+
+    juce::ValueTree chain (chainTag);
+    chain.setProperty (chainName, name.trim(), nullptr);
+
+    for (auto* p : pedals)
+    {
+        p->flushPluginStateToValueTree();   // a VST3 keeps its settings inside itself
+        auto v = p->state.createCopy();
+        forgetIds (v);
+        v.setProperty ("room99Name", toVar (*p)["name"], nullptr);
+        chain.appendChild (v, nullptr);
+    }
+
+    auto xml = chain.createXml();
+    if (! file.getParentDirectory().createDirectory() || xml == nullptr || ! xml->writeTo (file))   // through a temporary file
+        return error ("No se pudo guardar la cadena. \xc2\xbfHay espacio en el disco?");
+
+    o->setProperty ("list", listChains());
+    return result;
+}
+
+juce::var deleteChain (const juce::String& name)
+{
+    if (auto f = chainFile (name); name.isNotEmpty() && f.existsAsFile())
+        f.moveToTrash();
+    return listChains();
+}
+
+juce::var loadChain (te::AudioTrack& track, const juce::String& name)
+{
+    auto chain = readChain (chainFile (name));
+    if (! chain.isValid() || chain.getNumChildren() == 0)
+        return error ("No pude abrir esa cadena.");
+    if (! track.pluginList.canInsertPlugin())
+        return list (track);
+
+    track.edit.getUndoManager().beginNewTransaction();
+    for (auto* p : userPedals (track))
+        p->deleteFromParent();
+
+    for (auto saved : chain)
+    {
+        auto v = saved.createCopy();
+        v.removeProperty ("room99Name", nullptr);
+        track.pluginList.insertPlugin (v, track.pluginList.indexOf (track.getVolumePlugin()));
+    }
     return list (track);
 }
 

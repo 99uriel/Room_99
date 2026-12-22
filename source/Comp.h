@@ -30,4 +30,8 @@ namespace room99::comp
     void remove (te::ClipTrack&, te::Clip&);
     void move (te::ClipTrack&, te::Clip&, te::ClipPosition);
     void trim (te::ClipTrack&, te::Clip&, double start, double end);
+
+    /** Takes the clip to another track, where it sounds. Its place stays silent: an older take playing
+        there would double what was moved. False (and nothing changes) if it can't go there. */
+    bool moveTo (te::ClipTrack& from, te::Clip&, te::ClipTrack& to, te::ClipPosition);
 }

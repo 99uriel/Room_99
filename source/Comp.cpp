@@ -466,6 +466,18 @@ void move (te::ClipTrack& track, te::Clip& clip, te::ClipPosition position)
     softenCuts (track);
 }
 
+bool moveTo (te::ClipTrack& from, te::Clip& clip, te::ClipTrack& to, te::ClipPosition position)
+{
+    if (! clip.moveTo (to))
+        return false;
+
+    softenCuts (from);
+    clip.setPosition (position);
+    play (to, clip);
+    softenCuts (to);
+    return true;
+}
+
 void trim (te::ClipTrack& track, te::Clip& clip, double start, double end)
 {
     const auto was = rangeOf (clip);

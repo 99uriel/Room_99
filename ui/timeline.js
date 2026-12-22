@@ -271,7 +271,7 @@ function trackHtml(t) {
   <div class="th">
     ${mine && !dr ? `<button class="arm${t.armed ? ' on' : ''}" data-act="arm" title="${t.armed ? 'Pista armada: R graba aquí' : 'Armar para grabar'}"></button>` : '<span></span>'}
     <div class="info">
-      <div class="nm">${ic(icon)}<b class="tname" title="${esc(t.name)} · doble clic para renombrar">${esc(t.name)}</b></div>
+      <div class="nm">${ic(icon)}<b class="tname" title="${esc(t.name)} · doble clic para renombrar${t.maqueta ? '' : ' · arrástrala para moverla de lugar'}">${esc(t.name)}</b></div>
       <div class="vol" title="Volumen · doble clic = 0 dB"><div style="width:${(dbToPos(t.volume) * 100).toFixed(2)}%"></div></div><span class="num vt">${fmtDb(t.volume)}</span>
     </div>
     <span class="pan3" title="Paneo · arrastra arriba o abajo · doble clic = centro">${panHtml()}</span>
@@ -670,12 +670,13 @@ function commitMove() {
   const m = mv;
   if (!m) return;
   const end = (st) => { if (mv === m) mv = null; if (st) hooks.applyState(st); else refreshView(); };
-  if (Math.abs(m.d) < 0.0005) { end(); return; }
-  const playing = clipById(m.id)?.track.clips.filter((c) => !c.muted && c.id !== m.id) || [];
+  if (Math.abs(m.d) < 0.0005 && !m.to) { end(); return; }
+  const playing = (m.to ? trackById(m.to) : clipById(m.id)?.track)?.clips.filter((c) => !c.muted && c.id !== m.id) || [];
   const c = clipById(m.id)?.clip, cut = c && trimOf(c);
-  (cut ? call('trimClip', m.id, cut.start, cut.end) : call('moveClip', m.id, m.d)).then((st) => {
+  (cut ? call('trimClip', m.id, cut.start, cut.end) : call('moveClip', m.id, m.d, m.to || '')).then((st) => {
     if (st.error) { toast(st.error, 'error'); end(); return; }
     end(st);
+    if (m.to && clipById(m.id)?.track.id === m.to) { hooks.selectTrack(m.to); toast(`Toma pasada a «${trackById(m.to).name}» · Ctrl+Z la regresa`); }
     const under = playing.find((c) => clipById(c.id)?.clip.muted);
     if (under) toast(`«${under.name}» quedó debajo y ya no suena · la eliges en el botón de tomas`);
   }).catch(() => end());
@@ -687,6 +688,51 @@ export function nudge(d) {
   clearTimeout(nudgeT);
   nudgeT = setTimeout(commitMove, 500);
 }
+// ── pasar una toma a otra pista: al arrastrarla arriba o abajo se ve su sombra en la pista de destino ──
+const ghost = make('<div class="ghost"><b></b></div>');
+const canHost = (t) => t && t.kind === 'mine' && !t.drums;
+function trackAt(y) {
+  for (const el of rin.querySelectorAll('.trk')) { const r = el.getBoundingClientRect(); if (y >= r.top && y < r.bottom) return trackById(el.dataset.tid); }
+  return null;
+}
+function showGhost(el, to, name) {
+  const lane = to && rin.querySelector(`.trk[data-tid="${CSS.escape(to)}"] .lane`);
+  el.classList.toggle('away', !!lane);
+  if (!lane) { ghost.remove(); return; }
+  if (ghost.parentNode !== lane) lane.appendChild(ghost);
+  ghost.style.left = el.style.left;
+  ghost.style.width = el.style.width;
+  ghost.firstElementChild.textContent = name;
+}
+const sendToTrack = (cid, to) => call('moveClip', cid, 0, to).then((st) => {
+  if (st.error) { toast(st.error, 'error'); return; }
+  hooks.applyState(st);
+  if (clipById(cid)?.track.id === to) { hooks.selectTrack(to); toast(`Toma pasada a «${trackById(to).name}» · Ctrl+Z la regresa`); }
+});
+
+// ── acomodar las pistas: se arrastran de su nombre; la maqueta va siempre arriba ──
+rin.addEventListener('pointerdown', (ev) => {
+  const nm = ev.target.closest('.nm'), trk = nm?.closest('.trk'), t = trk && trackById(trk.dataset.tid);
+  if (ev.button !== 0 || !t || t.maqueta || ev.target.closest('input') || store.tick.recording) return;
+  const clean = () => { for (const e of rin.querySelectorAll('.ins-a,.ins-b')) e.classList.remove('ins-a', 'ins-b'); };
+  let before = null;   // id de la pista que quedará abajo · '' = hasta el final · null = no cambia
+  startDrag(ev, (dx, dy, e) => {
+    trk.classList.add('lift');
+    clean();
+    before = null;
+    const els = [...rin.querySelectorAll('.trk:not(.maq)')], i = els.indexOf(trk);
+    let k = els.findIndex((x) => { const r = x.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+    if (k < 0) k = els.length;
+    if (k === i || k === i + 1) return;
+    before = k < els.length ? els[k].dataset.tid : '';
+    (els[k] || els[k - 1]).classList.add(els[k] ? 'ins-b' : 'ins-a');
+  }, () => {
+    trk.classList.remove('lift');
+    clean();
+    if (before !== null) call('moveTrack', t.id, before).then((st) => { if (st.error) toast(st.error, 'error'); else hooks.applyState(st); });
+  }, ev.target.closest('.tname') || nm);
+});
+
 rin.addEventListener('pointerdown', (ev) => {
   const el = ev.target.closest('.clip[data-cid]'), hit = el && clipById(el.dataset.cid);
   if (ev.button !== 0 || !movable(hit) || ev.target.closest('[data-act]') || store.tick.recording) return;
@@ -700,13 +746,15 @@ rin.addEventListener('pointerdown', (ev) => {
     el.classList.add('mv');
     selectClip(c.id);
     let d = d0 + dx / k;
-    if (!e.shiftKey) {
+    const over = !edge && trackAt(e.clientY), to = canHost(over) && over.id !== hit.track.id ? over.id : null;
+    if (to && !e.shiftKey && Math.abs(dx) < 14) d = d0;   // solo cambia de pista: no se mueve en el tiempo
+    else if (!e.shiftKey) {
       const beat = g && magnet(g, from + d, k), pulls = marks.filter((m) => Math.abs(m - from - d) * k < 6);
       if (g && beat !== null && Math.abs(beat - from) > 0.0005) pulls.push(beat);
       if (pulls.length) d = pulls.map((m) => m - from).sort((a, b) => Math.abs(a - d) - Math.abs(b - d))[0];
     }
-    if (edge) previewTrim(c, edge, d); else previewMove(c, d);
-  }, (moved) => { el.classList.remove('mv'); if (moved) commitMove(); }, el);
+    if (edge) previewTrim(c, edge, d); else { previewMove(c, d); mv.to = to; showGhost(el, to, c.name); }
+  }, (moved) => { el.classList.remove('mv'); showGhost(el, null); if (moved) commitMove(); }, el);
 });
 
 rin.addEventListener('click', (ev) => {
@@ -783,6 +831,8 @@ rin.addEventListener('contextmenu', (ev) => {
       { label: 'Limpiar voz…', onClick: () => openCleaner(cid) },
       { label: 'Afinar voz…', onClick: () => openPitchFix(cid) },
       { label: 'Doblar a los lados', sub: 'más cuerpo', onClick: () => doubleTrack(tr) },
+      ...(store.state.tracks.some((t) => canHost(t) && t !== tr) ? [{ label: 'Pasar a otra pista…', sub: 'o arrástrala', onClick: () => openMenu(clipEl, [{ head: 'PASAR A…' },
+        ...store.state.tracks.filter((t) => canHost(t) && t.id !== tr.id).map((t) => ({ label: t.name, onClick: () => sendToTrack(cid, t.id) }))], { at: { x: ev.clientX, y: ev.clientY } }) }] : []),
       { sep: true },
       { label: 'Borrar esta toma', sub: 'Supr', danger: true, onClick: deleteSelected },
     ], { at: { x: ev.clientX, y: ev.clientY } });

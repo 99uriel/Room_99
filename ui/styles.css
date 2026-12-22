@@ -32,10 +32,13 @@ svg{display:block}
 .logo img{display:block;height:38px;width:auto}
 .ttl{flex:1;min-width:0;height:72px;display:flex;flex-direction:column;justify-content:space-between}
 .ttl b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font:400 18px/1.12 var(--cooper);color:var(--cream);overflow-wrap:anywhere}
-.ur{display:flex;gap:6px;margin-left:-5px}
+.ur{display:flex;gap:2px;margin-left:-5px}
 .ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .ub{width:30px;height:26px;border-radius:7px;display:grid;place-items:center;color:#d3bd98}
 .ub .ic{width:19px;height:19px}
+.sv{display:flex;align-items:center;gap:5px;width:auto;padding:0 7px 0 5px;margin-left:3px;font-size:12.5px;white-space:nowrap;background:rgba(236,216,184,.08)}
+.sv:disabled{opacity:.5}
+.sv.ok{color:#a9b8a3}
 .ub:hover{background:rgba(236,216,184,.1);color:var(--cream)}
 .tools{display:flex;flex:none;padding-top:8px;margin:0 -2px}
 .tr .tools{gap:8px}
@@ -213,6 +216,16 @@ svg{display:block}
 .pan3 i{position:absolute;left:24.1%;top:19.5%;width:51.8%;height:51.8%;border-radius:50%;background:#3b2c23;border:1px solid #1a120e;box-shadow:inset 0 1px 0 rgba(255,255,255,.1)}
 .pan3 i:after{content:"";position:absolute;left:50%;top:11%;width:2.4px;height:30%;margin-left:-1.2px;border-radius:2px;background:var(--cream);transform-origin:50% 130%;transform:rotate(var(--a))}
 .lane{position:relative;background:#15100d no-repeat;overflow:hidden;contain:strict}
+/* pasar una toma a otra pista y acomodar pistas */
+.ghost{position:absolute;top:4px;bottom:4px;border:2px dashed #ffb45e;border-radius:7px;background:rgba(255,180,94,.16);pointer-events:none;overflow:hidden}
+.ghost b{display:block;padding:3px 9px;color:#ffb45e;font:700 12.5px/18px var(--rock);white-space:nowrap}
+.clip.away{opacity:.35}
+.trk:not(.maq) .nm{cursor:grab}
+.trk.lift{opacity:.55}
+.trk.lift .nm{cursor:grabbing}
+.trk.ins-b,.trk.ins-a{position:relative;z-index:3}
+.trk.ins-b:before,.trk.ins-a:before{content:"";position:absolute;left:0;right:0;top:-2px;height:4px;border-radius:2px;background:#ffb45e;pointer-events:none}
+.trk.ins-a:before{top:auto;bottom:-2px}
 .trk.quiet .clip{opacity:.35}
 .clip{position:absolute;top:0;bottom:0;border-radius:3px;overflow:hidden;background:var(--b);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 -2px 0 rgba(0,0,0,.2);cursor:pointer}
 .clip:hover{filter:brightness(1.05)}

@@ -1,7 +1,8 @@
 // Deshacer/rehacer, metrónomo con cuenta antes de grabar, y tono/velocidad del original.
 import { call } from './bridge.js';
 import { store, hooks } from './store.js';
-import { openMenu, closeMenu, menuIsFor, MINUS } from './kit.js';
+import { openMenu, closeMenu, menuIsFor, toast, MINUS } from './kit.js';
+import { api as lyrics } from './lyrics.js';
 import { ic } from './icons.js';
 
 const apply = (st) => hooks.applyState(st);
@@ -9,6 +10,34 @@ const apply = (st) => hooks.applyState(st);
 // ── deshacer / rehacer ──
 export const undo = () => call('undo').then(apply).then(() => hooks.refreshPedals());   // también regresa pedales
 export const redo = () => call('redo').then(apply).then(() => hooks.refreshPedals());
+
+// ── guardar: escribe el proyecto en el disco ya mismo y dice a qué hora quedó ──
+const saveBtn = document.getElementById('btnSave'), saveTxt = saveBtn.querySelector('span');
+let saving = false, savedFor = null;
+export async function saveProject() {
+  if (saving || !store.state) return;
+  saving = true;
+  saveBtn.classList.remove('ok');
+  saveBtn.disabled = true;
+  let r;
+  try {
+    await lyrics.flush();
+    r = await call('saveNow');
+  } catch (_) { /* abajo */ }
+  saving = saveBtn.disabled = false;
+  if (!r?.saved) {
+    saveTxt.textContent = 'Guardar';
+    toast(r?.error || 'No se pudo guardar el proyecto', 'error');
+    return;
+  }
+  const at = new Date(r.saved).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' });
+  savedFor = store.state.session?.name;
+  saveBtn.classList.add('ok');
+  saveTxt.textContent = '✓ ' + at.replace(/\s?[ap]\.\s?m\./, '');
+  saveBtn.title = `Último guardado: ${at}. Toca para guardar otra vez (Ctrl+S)`;
+  toast('Proyecto guardado, con copia de respaldo');
+}
+saveBtn.addEventListener('click', saveProject);
 
 // ── fila con − valor + dentro de un menú ──
 function stepper(menu, { label, value, fmt, step, min, max, onSet, extra }) {
@@ -91,6 +120,7 @@ const semis = (p) => (p > 0 ? '+' + p : p < 0 ? MINUS + -p : '0');
 function setOrig(patch) { return call('setOriginal', patch).then(apply); }
 
 export function syncExtras(st) {
+  if (savedFor && savedFor !== st.session?.name) { savedFor = null; saveBtn.classList.remove('ok'); saveTxt.textContent = 'Guardar'; }   // otro proyecto
   const m = st.metronome, o = st.original || { pitch: 0, speed: 1 };
   metroBtn.classList.toggle('on', !!m && m.mode !== 'off');
   if (m) metroBtn.title = `Metrónomo · ${Math.round(m.bpm)} BPM${m.countIn ? ` · cuenta de ${m.countIn === 1 ? '1 compás' : '2 compases'}` : ''}`;

@@ -240,7 +240,26 @@ MainComponent::Browser::Options MainComponent::createBrowserOptions()
         .withNativeFunction ("removeClip", [&s, assistant, busyError] (const Args& a, Completion done)
             { if (assistant->isBusy()) done (busyError()); else done (s.removeClip (argAt (a, 0).toString())); })
         .withNativeFunction ("moveClip", [&s, assistant, busyError] (const Args& a, Completion done)
-            { if (assistant->isBusy()) done (busyError()); else done (s.moveClip (argAt (a, 0).toString(), (double) argAt (a, 1))); })
+            { if (assistant->isBusy()) done (busyError()); else done (s.moveClip (argAt (a, 0).toString(), (double) argAt (a, 1), argAt (a, 2).toString())); })
+        .withNativeFunction ("moveTrack", [&s, assistant, busyError] (const Args& a, Completion done)
+            { if (assistant->isBusy()) done (busyError()); else done (s.moveTrack (argAt (a, 0).toString(), argAt (a, 1).toString())); })
+        .withNativeFunction ("saveNow", [&s] (const Args&, Completion done) { s.saveNow ([done] (juce::var r) { done (r); }); })
+        .withNativeFunction ("listChains", [] (const Args&, Completion done) { done (room99::pedals::listChains()); })
+        .withNativeFunction ("deleteChain", [] (const Args& a, Completion done) { done (room99::pedals::deleteChain (argAt (a, 0).toString())); })
+        .withNativeFunction ("saveChain", [withTrack] (const Args& a, Completion done)
+            { withTrack (a, done, [&] (te::AudioTrack& t) { return room99::pedals::saveChain (t, argAt (a, 1).toString(), (bool) argAt (a, 2)); }); })
+        .withNativeFunction ("loadChain", [withTrack, &s] (const Args& a, Completion done)
+        {
+            withTrack (a, done, [&] (te::AudioTrack& t)
+            {
+                if (! s.canChangeStructure())
+                    return room99::pedals::list (t);
+
+                auto r = room99::pedals::loadChain (t, argAt (a, 1).toString());
+                s.save();
+                return r;
+            });
+        })
         .withNativeFunction ("trimClip", [&s, assistant, busyError] (const Args& a, Completion done)
             { if (assistant->isBusy()) done (busyError()); else done (s.trimClip (argAt (a, 0).toString(), (double) argAt (a, 1), (double) argAt (a, 2))); })
         .withNativeFunction ("splitClip", [&s, assistant, busyError] (const Args& a, Completion done)

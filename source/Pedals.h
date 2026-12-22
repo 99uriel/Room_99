@@ -26,6 +26,14 @@ namespace room99::pedals
     /** Replaces the track's pedals with a ready-made chain: voz, acustica, bajo, bateria, piano,
         or an electric guitar sound and guitar: "w2e:strat", "nbt:lespaul" (strat, lespaul, tele). Returns Pedal[]. */
     juce::var applyChain (te::AudioTrack&, const juce::String& instrument);
+    /** The user's own chains, one file each in cadenas/. listChains: [{ name, pedals: [names] }]. */
+    juce::var listChains();
+    /** Saves the track's pedals as they are. An existing name is only replaced with overwrite. Returns { list }, { exists } or { error }. */
+    juce::var saveChain (te::AudioTrack&, const juce::String& name, bool overwrite);
+    /** Moves the file to the Recycle Bin. Returns the list. */
+    juce::var deleteChain (const juce::String& name);
+    /** Replaces the track's pedals with a saved chain. Returns Pedal[] or { error }. */
+    juce::var loadChain (te::AudioTrack&, const juce::String& name);
     void openEditor (te::AudioTrack&, const juce::String& pedalId);         // shows the VST3 editor window (no-op for built-ins)
     void scanVst3 (te::Engine&, std::function<void (juce::var)> done);      // scans the standard VST3 folders, then calls done(available(engine)) on the message thread; must not freeze the UI for long
 }

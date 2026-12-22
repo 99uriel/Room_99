@@ -1977,7 +1977,7 @@ juce::var Session::removeClip (const juce::String& clipId)
 
 /** Moves a recording earlier or later. What would fall before 0:00 is hidden, not lost:
     it comes back when the take moves to the right again. */
-juce::var Session::moveClip (const juce::String& clipId, double seconds)
+juce::var Session::moveClip (const juce::String& clipId, double seconds, const juce::String& toTrackId)
 {
     te::Clip::Ptr clip (te::findClipForID (*edit, te::EditItemID::fromString (clipId)));
     auto track = clip != nullptr ? clip->getClipTrack() : nullptr;
@@ -2005,9 +2005,50 @@ juce::var Session::moveClip (const juce::String& clipId, double seconds)
 
     const auto newStart = te::TimePosition::fromSeconds (std::max (0.0, origin));
 
+    const te::ClipPosition position { { newStart, te::TimeDuration::fromSeconds (newLength) },
+                                      te::TimeDuration::fromSeconds (offset - hidden + newHidden) };
+    auto to = toTrackId.isNotEmpty() ? findTrack (toTrackId) : nullptr;
+
+    if (toTrackId.isNotEmpty() && (to == nullptr || to->state.getProperty (kindProperty, kindMine).toString() != kindMine))
+        return getState();
+
     edit->getUndoManager().beginNewTransaction();
-    room99::comp::move (*track, *clip, { { newStart, te::TimeDuration::fromSeconds (newLength) },
-                                         te::TimeDuration::fromSeconds (offset - hidden + newHidden) });
+
+    if (to != nullptr && to != track)
+    {
+        if (! room99::comp::moveTo (*track, *clip, *to, position))
+            toast (text ("No pude pasar la toma a esa pista."), true);
+    }
+    else
+    {
+        room99::comp::move (*track, *clip, position);
+    }
+
+    markChanged();
+    return getState();
+}
+
+juce::var Session::moveTrack (const juce::String& trackId, const juce::String& beforeId)
+{
+    auto t = findTrack (trackId), before = findTrack (beforeId);
+    auto fixed = [&] (te::AudioTrack* x) { return x == maquetaTrack() || x->state.hasProperty (stemProperty); };
+
+    if (t == nullptr || t == before || fixed (t) || (beforeId.isNotEmpty() && (before == nullptr || fixed (before))) || ! canChangeStructure())
+        return getState();
+
+    if (isRecording())
+    {
+        toast (text ("Termina de grabar antes de mover una pista."));
+        return getState();
+    }
+
+    auto last = te::getAudioTracks (*edit).getLast();
+
+    if (before == nullptr && last == t)
+        return getState();
+
+    edit->getUndoManager().beginNewTransaction();
+    edit->moveTrack (t, before != nullptr ? te::TrackInsertPoint (*before, true) : te::TrackInsertPoint (*last, false));
     markChanged();
     return getState();
 }
@@ -2541,6 +2582,32 @@ void Session::save()
         if (! ok)
             if (auto* s = weak.get())
                 s->toast (text ("No se pudo guardar la sesión. ¿Hay espacio en el disco?"), true);
+    });
+}
+
+void Session::saveNow (std::function<void (juce::var)> done)
+{
+    if (edit == nullptr || isRecording() || exporting)
+    {
+        done (makeObject ({ { "error", text ("Termina de grabar o exportar y guarda después.") } }));
+        return;
+    }
+
+    te::EditFileOperations (*edit).save (false, true, false, [weak = juce::WeakReference<Session> (this), done = std::move (done)] (bool ok)
+    {
+        auto* s = weak.get();
+        if (s == nullptr)
+            return;
+
+        const auto file = s->sessionFolder.getChildFile ("sesion.tracktionedit");
+        if (! ok || ! file.existsAsFile())
+        {
+            done (makeObject ({ { "error", text ("No se pudo guardar el proyecto. ¿Hay espacio en el disco?") } }));
+            return;
+        }
+
+        backupFolder (s->sessionFolder);
+        done (makeObject ({ { "saved", (double) juce::Time::currentTimeMillis() } }));
     });
 }
 

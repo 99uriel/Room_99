@@ -14,6 +14,7 @@ const I = {
   dial: '<path d="M5.6 18a9 9 0 1 1 12.8 0"/><path d="M12 12l4-4.5"/><circle cx="12" cy="12" r="1.4"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
+  save: '<path d="M5 4h11l4 4v12H4V5a1 1 0 0 1 1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',
   start: '<path fill="currentColor" stroke="none" d="M5 5h2.6v14H5zM19 6v12l-9-6z"/>',
   play: '<path fill="currentColor" d="M8 5.5v13l11-6.5z"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
