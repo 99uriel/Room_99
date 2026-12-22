@@ -67,7 +67,7 @@ document.addEventListener('pointerdown', (ev) => {
   const t = id && trackById(id);
   if (!t || ev.button !== 0) return;
   ev.preventDefault();
-  hooks.selectTrack(id);
+  if (!t.stem) hooks.selectTrack(id);   // las partes de la original no tienen pedalera propia
   if (vol) {
     const width = vol.getBoundingClientRect().width || 1;
     let u = dbToPos(t.volume);

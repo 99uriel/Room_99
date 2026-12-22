@@ -90,6 +90,9 @@ public:
     /** Listens to the originals for the drummer: tempo, first bar, energy per bar, and a copy
         of the drum stem if there is one (see drums/SongAnalysis.h). Emits "drumProgress". */
     void analyzeSong (std::function<void (juce::var)> done);
+    /** The song map the UI worked out (docs/CONTRATO.md, `song`), kept with the project at the song's own speed. Returns state. */
+    juce::var setSong (const juce::var& song);
+    juce::var songToVar() const;
     /** The maqueta: the song everything is recorded over, pinned at the top of the list. */
     te::AudioTrack* maquetaTrack() const;
     te::WaveAudioClip* maquetaClip() const;

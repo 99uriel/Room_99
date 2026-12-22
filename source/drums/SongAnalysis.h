@@ -9,6 +9,7 @@
 
     Result (timeline seconds, already corrected for "Tono y velocidad"):
     { bpm, start, beats, bars, energy:[dB per bar], drumEnergy:[dB]|null,
+      chroma:[24 per bar: the 12 pitch classes of each half], voice:[dB]|null, voiceChroma:[24 per bar]|null,
       hits:[bar, step, note, velocity, offset(hundredths of a step), ...] } or { error }. */
 namespace room99::drums
 {
@@ -19,6 +20,7 @@ namespace room99::drums
         float gain = 1.0f;
         bool drums = false;
         bool inMix = true;   // false for a stem pulled out of a song that's already in the mix
+        bool voice = false;  // the singer on their own: tells the verses and choruses apart
     };
 
     juce::var analyseSong (juce::AudioFormatManager&, const std::vector<Source>&, double speed, int beatsPerBar,

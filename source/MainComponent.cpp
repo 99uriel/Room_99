@@ -226,6 +226,7 @@ MainComponent::Browser::Options MainComponent::createBrowserOptions()
             { auto st = argAt (a, 4); done (s.writeDrumBars (argAt (a, 0).toString(), (int) argAt (a, 1), argAt (a, 2), argAt (a, 3),
                                                              st.isDouble() || st.isInt() ? (double) st : -1.0)); })
         .withNativeFunction ("analyzeSong", [&s] (const Args&, Completion done) { s.analyzeSong (std::move (done)); })
+        .withNativeFunction ("setSong", [&s] (const Args& a, Completion done) { done (s.setSong (argAt (a, 0))); })
         .withNativeFunction ("separateSong", [&s] (const Args&, Completion done) { s.separateSong (std::move (done)); })
         .withNativeFunction ("removeStems",  [&s] (const Args&, Completion done) { done (s.removeStems()); })
         .withNativeFunction ("setDrumBrushes", [&s] (const Args& a, Completion done)

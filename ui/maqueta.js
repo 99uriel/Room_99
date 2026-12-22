@@ -2,7 +2,9 @@
 // (pistas originales que suenan a través de la maqueta) y aquí eliges cuáles oír.
 import { call, on } from './bridge.js';
 import { store, hooks } from './store.js';
-import { esc, toast } from './kit.js';
+import { esc, toast, dbToPos, fmtDb, panHtml, setPan } from './kit.js';
+import { bindWheel } from './controls.js';
+import { detectSong } from './song.js';
 
 const PARTS = {
   voz: ['Voz', '#ecd8b8'], guitarra_ritmica: ['Guitarra rítmica', '#BB7935'], guitarra_lead: ['Guitarra lead', '#d9a066'],
@@ -33,6 +35,7 @@ export async function separate() {
     ? 'Listo: la canción quedó separada. Las guitarras salieron juntas en una sola parte'
     : 'Listo: la canción quedó separada en 7 partes');
   notify();
+  if (!store.state.song?.mine) detectSong('nueva');   // con la voz aparte se distinguen mejor la estrofa y el coro
   return r;
 }
 
@@ -127,17 +130,21 @@ function draw() {
   } else {
     const on = new Set(stems.filter(isOn).map((s) => s.stem));
     const same = (list) => list.length === on.size && list.every((s) => on.has(s));
-    html += `<div class="sub">Separada con IA · prende o apaga cada parte · S = oír solo esa</div>
+    html += `<div class="sub">Volumen y paneo de cada parte · doble clic los regresa · S = oír solo esa</div>
 <div class="qpre">${presets().map(([id, n, tip, list]) => `<button class="${same(list) ? 'on' : ''}" data-q="pre" data-id="${id}" title="${esc(tip)}">${n}</button>`).join('')}</div>
 ${stems.map((s) => {
   const [n, c] = PARTS[s.stem] || [s.name, '#6A7568'];
   const only = on.size === 1 && on.has(s.stem);
-  return `<div class="qrow${isOn(s) ? '' : ' off'}" data-q="tog" data-s="${esc(s.stem)}"><span class="dot" style="background:${c}"></span><span class="n">${esc(n)}</span>` +
-    `<button class="qs${only ? ' on' : ''}" data-q="solo" data-s="${esc(s.stem)}" title="Oír solo esta parte">S</button><span class="sw${isOn(s) ? ' on' : ''}"></span></div>`;
+  return `<div class="qrow${isOn(s) ? '' : ' off'}" data-tid="${esc(s.id)}"><span class="dot" style="background:${c}"></span><span class="n" data-q="tog" data-s="${esc(s.stem)}">${esc(n)}</span>` +
+    `<div class="vol" title="Volumen · doble clic = 0 dB"><div style="width:${(dbToPos(s.volume) * 100).toFixed(2)}%"></div></div><span class="num vt">${fmtDb(s.volume)}</span>` +
+    `<span class="pan3" title="Paneo · arrastra arriba o abajo · doble clic = centro">${panHtml()}</span>` +
+    `<button class="qs${only ? ' on' : ''}" data-q="solo" data-s="${esc(s.stem)}" title="Oír solo esta parte">S</button><span class="sw${isOn(s) ? ' on' : ''}" data-q="tog" data-s="${esc(s.stem)}"></span></div>`;
 }).join('')}
 <div class="qfoot"><span class="qnote">La rítmica y la lead se reparten por su lugar en el estéreo: en algunas canciones salen juntas.</span><button class="qlink" data-q="undo" title="Quita las partes y vuelve a la canción tal cual">Volver a la canción completa</button></div>`;
   }
   pop.innerHTML = html;
+  for (const s of stems) { const el = pop.querySelector(`[data-tid="${CSS.escape(s.id)}"] .pan3`); if (el) setPan(el, s.pan); }
+  bindWheel(pop);
   place();
 }
 

@@ -14,6 +14,7 @@ import './tuner.js';
 import * as KEY from './key.js';
 import * as LYRICS from './lyrics.js';
 import { undo, redo, syncExtras } from './extras.js';
+import { watchSong } from './song.js';
 import { openClipDialog } from './clip.js';
 import { syncMaster } from './master.js';
 import { openLevelTest } from './level.js';
@@ -48,6 +49,7 @@ function applyState(st) {
   BD.refreshBoard();
   syncClock();
   paint(true);
+  watchSong(st);
 }
 function flushPending() {
   if (store.pendingState && dragState.n === 0 && !store.editing) applyState(store.pendingState);

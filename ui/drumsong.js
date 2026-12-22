@@ -24,101 +24,199 @@ export function lyricParts(text) {
   return out.filter(Boolean);
 }
 
-/** Corta los compases en `count` partes (o las que pida la música si count es 0), en bloques de 4. */
-function segment(energy, count) {
-  const n = energy.length;
-  const blocks = [];
-  for (let b = 0; b < n; b += 4) {
-    const e = energy.slice(b, b + 4);
-    blocks.push({ bars: e.length, e: e.reduce((a, x) => a + x, 0) / e.length });
-  }
-  const K = blocks.length;
-  const cost = (i, j) => {   // bloques i..j-1
-    let w = 0, s = 0;
-    for (let k = i; k < j; k++) { w += blocks[k].bars; s += blocks[k].e * blocks[k].bars; }
-    const m = s / w;
-    let c = 0;
-    for (let k = i; k < j; k++) c += (blocks[k].e - m) ** 2 * blocks[k].bars;
-    return c;
+// ── dónde se repite la canción ──
+// El coro vuelve con los mismos acordes y la misma melodía; la estrofa también, pero con menos fuerza.
+const REPEATS = new Set(['verso', 'precoro', 'coro']);
+
+/** Lo que se mide de cada compás, ya listo para comparar. */
+function listen(a, bars) {
+  const prep = (c) => {   // sin lo que toda la canción tiene en común (la tonalidad), para que resalte lo que cambia
+    const m = new Array(12).fill(0);
+    for (let k = 0; k < bars * 24; k++) m[k % 12] += c[k] / (bars * 2);
+    return Array.from({ length: bars }, (_, b) => {
+      const v = c.slice(b * 24, b * 24 + 24).map((x, k) => x - m[k % 12]);
+      const len = Math.hypot(...v) || 1;
+      return v.map((x) => x / len);
+    });
   };
-  const penalty = 60;       // dB² por parte nueva: sin letra, solo corta donde la música cambia de verdad
-  const maxSeg = count ? Math.min(count, K) : K;
-  // dp[s][j]: mejor costo usando s partes para los primeros j bloques
-  const dp = Array.from({ length: maxSeg + 1 }, () => new Array(K + 1).fill(Infinity));
-  const from = Array.from({ length: maxSeg + 1 }, () => new Array(K + 1).fill(0));
-  dp[0][0] = 0;
-  for (let s = 1; s <= maxSeg; s++)
-    for (let j = s; j <= K; j++)
-      for (let i = s - 1; i < j; i++) {
-        if (dp[s - 1][i] === Infinity) continue;
-        if (!count && j - i > 4) continue;   // sin letra: partes de 16 compases como mucho
-        const c = dp[s - 1][i] + cost(i, j);
-        if (c < dp[s][j]) { dp[s][j] = c; from[s][j] = i; }
-      }
-  let best = count ? Math.min(count, K) : 1, bestC = Infinity;
-  if (!count) for (let s = 1; s <= maxSeg; s++) { const c = dp[s][K] + penalty * s; if (c < bestC) { bestC = c; best = s; } }
-  const segs = [];
-  let j = K;
-  for (let s = best; s > 0; s--) {
-    const i = from[s][j];
-    let bars = 0, sum = 0;
-    for (let k = i; k < j; k++) { bars += blocks[k].bars; sum += blocks[k].e * blocks[k].bars; }
-    segs.unshift({ bars, e: sum / bars, from: i * 4 });
-    j = i;
-  }
-  return segs;
+  const dot = (x, y) => { let s = 0; for (let k = 0; k < 24; k++) s += x[k] * y[k]; return s; };
+  const mix = prep(a.chroma), voc = a.voiceChroma ? prep(a.voiceChroma) : mix;
+  const sim = Array.from({ length: bars }, (_, i) => Float32Array.from({ length: bars }, (_, j) => (dot(mix[i], mix[j]) + dot(voc[i], voc[j])) / 2));
+  // run[i][j]: cuánto se parecen, sumado por la diagonal hasta (i, j); así comparar dos pedazos cuesta una resta
+  const run = Array.from({ length: bars + 1 }, () => new Float32Array(bars + 1));
+  for (let i = 0; i < bars; i++) for (let j = 0; j < bars; j++) run[i + 1][j + 1] = run[i][j] + sim[i][j];
+  const top = Math.max(...(a.voice || a.energy).slice(0, bars));
+  const mid = median(a.energy.slice(0, bars));
+  const sung = Array.from({ length: bars }, (_, b) => a.voice ? a.voice[b] > top - 12 : a.energy[b] > mid - 2);
+  const loud = a.energy.slice(0, bars).map((e, b) => e + (a.voice ? Math.max(a.voice[b], -40) * 0.5 : 0));
+  const sum = (v) => v.reduce((o, x) => { o.push(o[o.length - 1] + x); return o; }, [0]);
+  const nov = Array.from({ length: bars + 1 }, (_, b) => {   // cuánto cambia la música justo en este compás
+    if (b < 2 || b > bars - 2) return 0;
+    const w = Math.min(4, b, bars - b);
+    const m = (from) => loud.slice(from, from + w).reduce((x, y) => x + y, 0) / w;
+    return Math.min(1, Math.abs(m(b) - m(b - w)) / 4) + (sung[b] !== sung[b - 1] ? 1.2 : 0);
+  });
+  return { bars, run, nov, sungTo: sum(sung.map(Number)), loudTo: sum(loud), mean: loud.reduce((x, y) => x + y, 0) / bars };
 }
 
-/** Nombres por la energía: lo fuerte es coro, lo suave verso; inicio, final, pre-coro y puente por su lugar. */
-function labelByEnergy(segs) {
-  const sorted = segs.map((s) => s.e).sort((a, b) => a - b);
-  const med = sorted[Math.floor(sorted.length / 2)];
-  segs.forEach((s) => { s.type = s.e >= med + 1 ? 'coro' : 'verso'; });
-  if (segs.length > 2 && segs[0].bars <= 8 && segs[0].e < med) segs[0].type = 'intro';
-  const last = segs[segs.length - 1];
-  if (segs.length > 2 && last.bars <= 8) last.type = 'final';
-  else if (last.bars > 8) {   // una parte larga al final: sus últimos 4 compases cierran la canción
-    last.bars -= 4;
-    segs.push({ bars: 4, e: last.e, from: last.from + last.bars, type: 'final' });
+/** Qué tan bien queda la canción partida en `at` (inicio de cada parte, más el final) con esos nombres. */
+function judge(m, types, at) {
+  let s = 0;
+  const K = types.length;
+  for (let i = 0; i < K; i++) {
+    const a = at[i], len = at[i + 1] - a, t = types[i], sung = m.sungTo[at[i + 1]] - m.sungTo[a];
+    if (len < 2) return -1e9;
+    s += m.nov[a] * 1.5 + (len % 4 === 0 ? 0.6 : len % 2 === 0 ? 0.3 : -0.6);
+    if (t === 'intro' || t === 'final') s -= sung * 0.9;
+    else if (t === 'puente') s -= Math.max(0, len - 8) * 0.5;
+    else s -= (len - sung) * 1.5 + Math.max(0, 4 - len) * 0.8 + Math.max(0, len - 16) * 0.8;
+    if (t === 'coro') s += Math.max(-1, Math.min(1, ((m.loudTo[at[i + 1]] - m.loudTo[a]) / len - m.mean) / 3)) * 1.5;
+    if (!REPEATS.has(t)) continue;
+    let like = 0, best = 0, mates = 0;
+    for (let j = 0; j < K; j++) {
+      if (types[j] !== t || j === i) continue;
+      const lj = at[j + 1] - at[j], L = Math.min(len, lj);
+      const v = Math.max(0, m.run[a + L][at[j] + L] - m.run[a][at[j]] - 0.4 * L - 0.4 * Math.abs(len - lj));
+      like += v;
+      best = Math.max(best, v);
+      mates++;
+    }
+    // el coro, contra todos los coros: si se come el final de una estrofa, deja de parecerse a los demás.
+    // las estrofas pueden ser distintas entre sí: les basta parecerse a una
+    s += !mates ? 0 : t === 'coro' ? (like ? like / mates * 1.5 : -3) : best || -1;
   }
-  let coros = 0;
-  segs.forEach((s, i) => {
-    const next = segs[i + 1], prev = segs[i - 1];
-    if (s.type === 'coro') coros++;
-    if (s.type === 'verso' && next?.type === 'coro' && prev?.type === 'verso' && s.bars <= 8) s.type = 'precoro';
-    if (s.type === 'verso' && coros >= 2 && next && next.type === 'coro' && s.bars <= 8) s.type = 'puente';
-  });
-  return segs;
+  return s;
+}
+
+/** Acomoda los cortes: parte de varios repartos y mueve cada corte mientras mejore. */
+function settle(m, types, seeds) {
+  const K = types.length;
+  let top = { s: -1e9, at: null };
+  for (const seed of seeds) {
+    const at = seed.slice();
+    let s = judge(m, types, at);
+    for (let again = true, turns = 0; again && turns < 30; turns++) {
+      again = false;
+      for (let i = 1; i < K; i++)
+        for (const d of [-8, -4, -3, -2, -1, 1, 2, 3, 4, 8])
+          for (const both of [0, 1]) {   // mover un corte, o una parte completa
+            if (both && i + 1 >= K) continue;
+            const x = at[i] + d, y = at[i + 1] + (both ? d : 0);
+            if (x <= at[i - 1] || x >= y || (both && y >= at[i + 2])) continue;
+            const o = at[i], p = at[i + 1];
+            at[i] = x; at[i + 1] = y;
+            const v = judge(m, types, at);
+            if (v > s + 1e-6) { s = v; again = true; } else { at[i] = o; at[i + 1] = p; }
+          }
+    }
+    if (s > top.s) top = { s, at };
+  }
+  return top;
+}
+
+/** Grupos de pedazos que se repiten: [{ L, at: [inicios] }], los mejores primero. */
+function families(m) {
+  const out = [];
+  for (let L = 4; L <= 16; L++)
+    for (let i = 0; i + L <= m.bars; i++) {
+      const like = (j) => (m.run[i + L][j + L] - m.run[i][j]) / L;
+      const js = [];
+      for (let j = 0; j + L <= m.bars; j++) if (j !== i && like(j) > 0.5) js.push(j);
+      js.sort((x, y) => like(y) - like(x));
+      const at = [i];
+      let s = 0;
+      for (const j of js) if (at.every((x) => Math.abs(x - j) >= L)) { at.push(j); s += L * (like(j) - 0.4); }
+      if (at.length > 1) out.push({ L, s, at: at.sort((x, y) => x - y) });
+    }
+  out.sort((x, y) => y.s - x.s);
+  const seen = new Set();
+  return out.filter((f) => { const k = f.L + ':' + f.at.join(); return !seen.has(k) && seen.add(k); }).slice(0, 24);
+}
+
+/** Repartos de donde partir: los coros sobre pedazos que se repiten, y lo demás repartido entre ellos. */
+function seedsFor(m, types, fams) {
+  const K = types.length, chorus = types.map((t, i) => (t === 'coro' ? i : -1)).filter((i) => i >= 0);
+  const spread = (fixed) => {   // fixed: { corte: compás }; lo que falta se reparte parejo
+    const at = new Array(K + 1).fill(null);
+    at[0] = 0; at[K] = m.bars;
+    for (const [i, b] of fixed) at[i] = b;
+    for (let i = 0; i < K; ) {
+      let j = i + 1;
+      while (at[j] === null) j++;
+      for (let k = i + 1; k < j; k++) at[k] = Math.round(at[i] + (at[j] - at[i]) * (k - i) / (j - i));
+      i = j;
+    }
+    return at.every((x, i) => !i || x > at[i - 1]) ? at : null;
+  };
+  let first = 0, last = m.bars;
+  while (first < m.bars && !(m.sungTo[first + 1] - m.sungTo[first])) first++;
+  while (last > first && !(m.sungTo[last] - m.sungTo[last - 1])) last--;
+  const ends = [];
+  if (types[0] === 'intro' && first >= 2) ends.push([1, first]);
+  if (types[K - 1] === 'final' && m.bars - last >= 2) ends.push([K - 1, last]);
+  const out = [spread(ends), spread([])];
+  for (const f of fams)
+    for (let skip = 0; skip + chorus.length <= f.at.length; skip++) {
+      const fixed = [];
+      chorus.forEach((c, k) => { fixed.push([c, f.at[skip + k]]); if (c + 1 < K && c + 1 !== chorus[k + 1]) fixed.push([c + 1, f.at[skip + k] + f.L]); });
+      out.push(spread([...ends, ...fixed]), spread(fixed));
+    }
+  return out.filter(Boolean);
+}
+
+/** Sin letra: prueba las formas comunes de una canción y se queda con la que mejor explica lo que se repite. */
+function guessTypes(m, fams) {
+  let top = { s: -1e9 };
+  const quiet = (a, b) => m.sungTo[b] - m.sungTo[a] === 0;
+  const intro = m.bars > 8 && quiet(0, 2), end = m.bars > 8 && quiet(m.bars - 2, m.bars);
+  for (let n = 1; n <= 5; n++)
+    for (const start of [0, 1])          // empieza con el coro
+      for (const mid of [null, 'puente', 'verso'])   // antes del último coro
+        for (const twice of [0, 1]) {    // el coro del final va doble
+          const t = [];
+          if (start) t.push('coro');
+          for (let i = 0; i < n; i++) t.push(...(mid === 'puente' && i === n - 1 && n > 1 ? ['puente', 'coro'] : ['verso', 'coro']));
+          if (mid === 'verso') t.push('verso');
+          if (mid === 'puente' && n < 3) continue;
+          if (twice) t.push('coro');
+          if (intro) t.unshift('intro');
+          if (end) t.push('final');
+          if (t.length * 3 > m.bars) continue;
+          const r = settle(m, t, seedsFor(m, t, fams.slice(0, 8)));
+          const s = r.s - 1.6 * t.length;      // cada parte de más tiene que valer la pena
+          if (r.at && s > top.s) top = { s, at: r.at, types: t };
+        }
+  return top;
 }
 
 /**
  * Del análisis a las partes del plan.
- * a = { bars, energy:[dB], drumEnergy:[dB]|null }, lyrics = texto de la letra.
+ * a = lo que devuelve analyzeSong, lyrics = texto de la letra.
  * Devuelve { sections, fromLyrics, lyricCount }.
  */
 export function sectionsFromSong(a, lyrics) {
   const parts = lyricParts(lyrics);
-  // lo que se oye en cada compás: la mezcla, y si vino la batería aparte, si la batería suena
-  let feat = a.energy.map((e, b) => e + (a.drumEnergy ? 0.5 * Math.max(a.drumEnergy[b], -60) : 0));
-  // los compases del final donde ya no suena nada no llevan batería
-  const loud = Math.max(...a.energy);
+  // los compases del final donde ya no suena nada no llevan partes
+  const loudest = Math.max(...a.energy);
   let bars = a.bars;
-  const silentEnd = (b) => a.drumEnergy ? a.drumEnergy[b] < -48 && a.energy[b] < loud - 15 : a.energy[b] < loud - 20;
-  while (bars > 4 && silentEnd(bars - 1)) bars--;
-  feat = feat.slice(0, bars);
-  const blocks = Math.ceil(bars / 4);
+  while (bars > 4 && a.energy[bars - 1] < loudest - 20) bars--;
+  const m = listen(a, bars), fams = families(m);
+  const quietStart = bars > 8 && m.sungTo[2] === 0, quietEnd = bars > 8 && m.sungTo[bars] === m.sungTo[bars - 2];
   // la letra casi nunca dice "intro" ni "final": si la música los tiene, se los agrego
-  let wanted = parts.slice();
-  const useLyrics = wanted.length >= 2 && wanted.length <= blocks;
-  let segs;
-  if (useLyrics) {
-    const quietStart = feat.slice(0, 4).reduce((x, y) => x + y, 0) / Math.min(4, bars) < median(feat) - 4;
-    if (wanted[0] !== 'intro' && quietStart && wanted.length + 1 <= blocks) wanted = ['intro', ...wanted];
-    if (wanted[wanted.length - 1] !== 'final' && wanted.length + 1 <= blocks) wanted = [...wanted, 'final'];
-    segs = segment(feat, wanted.length);
-    segs.forEach((s, i) => { s.type = wanted[i]; });
-  } else segs = labelByEnergy(segment(feat, 0));
+  let types = parts.slice();
+  if (types.length >= 2) {
+    if (types[0] !== 'intro' && quietStart) types.unshift('intro');
+    if (types[types.length - 1] !== 'final' && quietEnd) types.push('final');
+  }
+  const useLyrics = types.length >= 2 && types.length * 2 <= bars;
+  let r = useLyrics ? settle(m, types, seedsFor(m, types, fams)) : guessTypes(m, fams);
+  if (useLyrics) r.types = types;
+  if (!r.at) r = { at: [0, bars], types: ['verso'] };   // canción muy corta
 
+  const segs = r.types.map((type, i) => {
+    const from = r.at[i], n = r.at[i + 1] - from;
+    return { type, from, bars: n, e: a.energy.slice(from, from + n).reduce((x, y) => x + y, 0) / n };
+  });
   const es = segs.map((s) => s.e);
   const lo = Math.min(...es), hi = Math.max(...es);
   const sections = segs.map((s) => {
@@ -134,6 +232,5 @@ export function sectionsFromSong(a, lyrics) {
 }
 
 function median(v) {
-  const s = v.slice().sort((a, b) => a - b);
-  return s[Math.floor(s.length / 2)] ?? -60;
+  return v.slice().sort((a, b) => a - b)[v.length >> 1];
 }

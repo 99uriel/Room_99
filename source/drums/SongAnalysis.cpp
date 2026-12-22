@@ -106,6 +106,46 @@ namespace
         return b;
     }
 
+    /** How strong each of the 12 pitch classes is in each half of every bar (24 values per bar, 0..1). */
+    juce::Array<juce::var> chromaPerBar (const std::vector<float>& x, double t0, double barSec, int bars, const std::function<bool()>& stop)
+    {
+        constexpr int order = 13, size = 1 << order;   // 2.7 Hz per bin: tells semitones apart from about 90 Hz up
+        juce::dsp::FFT fft (order);
+        juce::dsp::WindowingFunction<float> win (size, juce::dsp::WindowingFunction<float>::hann, false);
+        std::vector<float> data (size * 2);
+        juce::Array<juce::var> out;
+
+        for (int h = 0; h < bars * 2; ++h)
+        {
+            if (stop && stop()) return {};
+            float c[12] = {};
+            const double from = (t0 + h * barSec / 2) * rate, to = from + barSec / 2 * rate;
+
+            for (double c0 = from; c0 < to; c0 += size / 2)
+            {
+                std::fill (data.begin(), data.end(), 0.0f);
+                for (int i = 0; i < size; ++i)
+                {
+                    const auto s = (juce::int64) c0 - size / 4 + i;
+                    if (s >= 0 && s < (juce::int64) x.size()) data[(size_t) i] = x[(size_t) s];
+                }
+                win.multiplyWithWindowingTable (data.data(), size);
+                fft.performFrequencyOnlyForwardTransform (data.data(), true);
+
+                for (int k = (int) (90 * size / rate); k < (int) (2000 * size / rate); ++k)
+                    if (data[(size_t) k] > data[(size_t) k - 1] && data[(size_t) k] >= data[(size_t) k + 1])   // peaks only: drums are a flat smear
+                    {
+                        const int note = (int) std::round (69 + 12 * std::log2 (k * rate / size / 440.0));
+                        c[note % 12] += std::sqrt (data[(size_t) k]);
+                    }
+            }
+
+            const float top = *std::max_element (c, c + 12);
+            for (auto v : c) out.add (top > 1e-3f ? std::round (v / top * 1000.0f) / 1000.0f : 0.0f);
+        }
+        return out;
+    }
+
     float at (const std::vector<float>& v, double i)
     {
         const int a = (int) std::floor (i);
@@ -194,7 +234,7 @@ juce::var analyseSong (juce::AudioFormatManager& fm, const std::vector<Source>& 
     bpb = juce::jlimit (2, 7, bpb);
 
     double songLen = 0;
-    bool hasDrums = false;
+    bool hasDrums = false, hasVoice = false;
     for (auto& s : sources)
     {
         double len = s.length;
@@ -203,18 +243,21 @@ juce::var analyseSong (juce::AudioFormatManager& fm, const std::vector<Source>& 
                 len = (double) r->lengthInSamples / r->sampleRate - s.offset;
         songLen = std::max (songLen, s.start + len);
         hasDrums = hasDrums || s.drums;
+        hasVoice = hasVoice || s.voice;
     }
     songLen = std::min (songLen, 20.0 * 60.0);
     if (songLen < 8.0)
         return err ("La canción es muy corta para sacarle el tempo.");
 
-    std::vector<float> mix ((size_t) (songLen * rate) + 1, 0.0f), drums;
+    std::vector<float> mix ((size_t) (songLen * rate) + 1, 0.0f), drums, voice;
     if (hasDrums) drums.assign (mix.size(), 0.0f);
+    if (hasVoice) voice.assign (mix.size(), 0.0f);
 
     int done = 0;
     for (auto& s : sources)
     {
-        if ((s.inMix && ! addSource (fm, s, mix, stop)) || (s.drums && ! addSource (fm, s, drums, stop)))
+        if ((s.inMix && ! addSource (fm, s, mix, stop)) || (s.drums && ! addSource (fm, s, drums, stop))
+             || (s.voice && ! addSource (fm, s, voice, stop)))
             if (stop && stop()) return obj ({ { "cancelled", true } });
         if (progress) progress (0.4 * ++done / (double) sources.size());
     }
@@ -266,12 +309,16 @@ juce::var analyseSong (juce::AudioFormatManager& fm, const std::vector<Source>& 
     while (t0 + barSec <= firstSound - beatSec * 0.5) t0 += barSec;
     const int bars = std::max (1, (int) std::floor ((songLen - t0) / barSec + 0.25));
 
-    juce::Array<juce::var> energy, drumEnergy;
+    juce::Array<juce::var> energy, drumEnergy, voiceEnergy;
     for (int b = 0; b < bars; ++b)
     {
         energy.add (rmsDb (mix, t0 + b * barSec, t0 + (b + 1) * barSec));
         if (hasDrums) drumEnergy.add (rmsDb (drums, t0 + b * barSec, t0 + (b + 1) * barSec));
+        if (hasVoice) voiceEnergy.add (rmsDb (voice, t0 + b * barSec, t0 + (b + 1) * barSec));
     }
+    const auto chroma = chromaPerBar (mix, t0, barSec, bars, stop);
+    const auto voiceChroma = hasVoice ? chromaPerBar (voice, t0, barSec, bars, stop) : juce::Array<juce::var>();
+    if (stop && stop()) return obj ({ { "cancelled", true } });
 
     // ── copiar la batería original, en dieciseisavos ──
     juce::Array<juce::var> hits;
@@ -348,6 +395,9 @@ juce::var analyseSong (juce::AudioFormatManager& fm, const std::vector<Source>& 
                   { "bars", bars },
                   { "energy", energy },
                   { "drumEnergy", hasDrums ? juce::var (drumEnergy) : juce::var() },
+                  { "chroma", chroma },
+                  { "voice", hasVoice ? juce::var (voiceEnergy) : juce::var() },
+                  { "voiceChroma", hasVoice ? juce::var (voiceChroma) : juce::var() },
                   { "hits", hits } });
 }
 }

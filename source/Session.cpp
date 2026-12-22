@@ -14,7 +14,7 @@ namespace
 {
     const juce::Identifier kindProperty ("room99Kind");
     const juce::String kindOriginal ("original"), kindMine ("mine"), kindDrums ("drums");
-    const juce::Identifier stemProperty ("room99Stem"), maquetaProperty ("room99Maqueta");
+    const juce::Identifier stemProperty ("room99Stem"), maquetaProperty ("room99Maqueta"), songProperty ("room99Song");
     const juce::Identifier trimmedProperty ("room99Trimmed");   // seconds of the WAV cut from the start of a take on purpose
 
     te::MidiClip* drumClipOf (te::AudioTrack& t)
@@ -930,6 +930,7 @@ juce::var Session::getState()
                          { "metronome",    metronomeToVar() },
                          { "original",     makeObject ({ { "pitch", (double) originalSettings().first },
                                                          { "speed", originalSettings().second } }) },
+                         { "song",         songToVar() },
                          { "master",       room99::master::get (*edit) },
                          { "device",       deviceToVar() } });
 }
@@ -1545,10 +1546,11 @@ void Session::analyzeSong (std::function<void (juce::var)> done)
     {
         // the AI drum stem stays muted (it's already inside the song) but the drummer still hears it
         const auto stemName = t->state.getProperty (stemProperty).toString();
-        const bool stem = stemName.isNotEmpty(), drumStem = stemName == "drums" || stemName == "bateria";
+        const bool stem = stemName.isNotEmpty(), drumStem = stemName == "drums" || stemName == "bateria",
+                   voiceStem = stemName == "voz";
         const bool maqueta = t == maquetaTrack();
 
-        if (t->state.getProperty (kindProperty).toString() != kindOriginal || (stem && ! drumStem) || (t->isMuted (false) && ! stem && ! maqueta))
+        if (t->state.getProperty (kindProperty).toString() != kindOriginal || (stem && ! drumStem && ! voiceStem) || (t->isMuted (false) && ! stem && ! maqueta))
             continue;
 
         for (auto c : t->getClips())
@@ -1559,7 +1561,8 @@ void Session::analyzeSong (std::function<void (juce::var)> done)
                 bool drums = drumStem;
                 for (auto& word : drumWords) drums = drums || name.contains (word);
                 sources.push_back ({ w->getOriginalFile(), pos.getOffset().inSeconds() * speed, pos.getLength().inSeconds() * speed,
-                                     pos.getStart().inSeconds() * speed, juce::Decibels::decibelsToGain (w->getGainDB()), drums, ! stem });
+                                     pos.getStart().inSeconds() * speed, juce::Decibels::decibelsToGain (w->getGainDB()), drums, ! stem,
+                                     voiceStem || (! stem && ! drums && (name.contains ("voz") || name.contains ("vocal"))) });
             }
     }
 
@@ -1590,6 +1593,35 @@ void Session::analyzeSong (std::function<void (juce::var)> done)
             }
         });
     });
+}
+
+juce::var Session::setSong (const juce::var& song)
+{
+    const double speed = originalSettings().second, bpm = song.getProperty ("bpm", 0.0), start = song.getProperty ("start", 0.0);
+
+    if (bpm > 0 && std::isfinite (bpm) && std::isfinite (start) && song.getProperty ("sections", {}).isArray())
+    {
+        auto kept = song.clone();
+        kept.getDynamicObject()->setProperty ("bpm", bpm / speed);
+        kept.getDynamicObject()->setProperty ("start", start * speed);
+        edit->state.setProperty (songProperty, juce::JSON::toString (kept, true), nullptr);   // not undoable: it's what was heard, not an edit
+        markChanged();
+    }
+    return getState();
+}
+
+juce::var Session::songToVar() const
+{
+    auto song = juce::JSON::parse (edit->state.getProperty (songProperty).toString());
+
+    if (auto* o = song.getDynamicObject())
+    {
+        const double speed = originalSettings().second;
+        o->setProperty ("bpm", (double) song["bpm"] * speed);
+        o->setProperty ("start", (double) song["start"] / speed);
+        return song;
+    }
+    return {};
 }
 
 te::AudioTrack* Session::maquetaTrack() const
@@ -1706,12 +1738,14 @@ void Session::addStems (te::WaveAudioClip& clip, const juce::File& dir)
     edit->getUndoManager().beginNewTransaction();
     holdUndoStep();
 
-    // the stems this replaces: their muted state carries over by name
-    std::map<juce::String, bool> wasOn;
+    // the stems this replaces: their mute, volume and pan carry over by name
+    struct Was { bool muted; float volume, pan; };
+    std::map<juce::String, Was> was;
     for (auto t : te::getAudioTracks (*edit))
         if (t->state.hasProperty (stemProperty))
         {
-            wasOn[t->state.getProperty (stemProperty).toString()] = ! t->isMuted (false);
+            auto vp = t->getVolumePlugin();
+            was[t->state.getProperty (stemProperty).toString()] = { t->isMuted (false), vp != nullptr ? vp->getVolumeDb() : 0.0f, vp != nullptr ? vp->getPan() : 0.0f };
             edit->deleteTrack (t);
         }
 
@@ -1737,8 +1771,15 @@ void Session::addStems (te::WaveAudioClip& clip, const juce::File& dir)
         t->state.setProperty (kindProperty, kindOriginal, nullptr);
         t->state.setProperty (stemProperty, part[0], nullptr);
         t->getOutput().setOutputToTrack (maqueta);
-        if (auto it = wasOn.find (part[0]); it != wasOn.end() && ! it->second)
-            t->setMute (true);
+        if (auto it = was.find (part[0]); it != was.end())
+        {
+            t->setMute (it->second.muted);
+            if (auto vp = t->getVolumePlugin())
+            {
+                vp->setVolumeDb (it->second.volume);
+                vp->setPan (it->second.pan);
+            }
+        }
 
         if (auto c = t->insertWaveClip (t->getName(), file, p, false))
             applyOriginalSettings (*c, clip.getPitchChange(), ratio);
@@ -2228,6 +2269,8 @@ void Session::finishImport (const juce::Array<juce::File>& sources, const juce::
 {
     for (int i = 0; i < sources.size(); ++i)
         addOriginal (sources.getReference (i), copies[i]);
+
+    edit->state.removeProperty (songProperty, nullptr);   // another song: its map has to be worked out again
 
     save();
 }

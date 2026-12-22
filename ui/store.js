@@ -23,7 +23,8 @@ export const hooks = {
 
 export function trackById(id) {
   const st = store.state;
-  return (st && id != null && st.tracks.find((t) => t.id === id)) || null;
+  if (!st || id == null) return null;
+  return st.tracks.find((t) => t.id === id) || st.tracks.find((t) => t.maqueta)?.stems?.find((t) => t.id === id) || null;
 }
 
 export function clipById(id) {

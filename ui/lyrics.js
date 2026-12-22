@@ -3,6 +3,7 @@
 // Entrada: initLyrics({ button, shortcut }). Ver docs/LETRA.md.
 
 import { call, on } from './bridge.js';
+import { lyricsChanged } from './song.js';
 import { store, hooks } from './store.js';
 import { toast, fmtTime } from './kit.js';
 
@@ -467,7 +468,7 @@ function flush() {
   if (!S.dirty) return;
   S.dirty = false;
   if (S.local) { try { localStorage.setItem(LS_TEXT, S.text); } catch (e) { console.error(e); } return; }
-  call('setLyrics', S.text).catch((e) => { console.error(e); S.dirty = true; toast('No se pudo guardar la letra', 'error'); });
+  call('setLyrics', S.text).then(() => lyricsChanged(S.text)).catch((e) => { console.error(e); S.dirty = true; toast('No se pudo guardar la letra', 'error'); });
 }
 function setText(t, pushUndo = true) {
   if (t === S.text) return;

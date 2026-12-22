@@ -13,7 +13,7 @@ export const VARIANTS = {
   C: ['Elaborada', 'toms, ride en el coro, rellenos largos'],
 };
 export const TYPES = [
-  ['intro', 'Intro', 0.25], ['verso', 'Verso', 0.4], ['precoro', 'Pre-coro', 0.55],
+  ['intro', 'Intro', 0.25], ['verso', 'Estrofa', 0.4], ['precoro', 'Pre-coro', 0.55],
   ['coro', 'Coro', 0.75], ['puente', 'Puente', 0.35], ['final', 'Final', 0.9],
 ];
 export const typeName = (id) => (TYPES.find((t) => t[0] === id) || TYPES[1])[1];

@@ -10,6 +10,7 @@ import { openDrummer } from './drummer.js';
 import { openQueOir, queOirLabel, onSeparation } from './maqueta.js';
 import { readPlan, STYLES, typeName } from './drumgen.js';
 import { ic } from './icons.js';
+import { detectSong, partMenu } from './song.js';
 
 const rows = $('#rows'), rin = $('#rin'), ruler = $('#ruler'), ticksEl = $('#ticks');
 const zs = $('#zs'), zi = zs.firstElementChild, zAll = $('#zAll');
@@ -123,14 +124,19 @@ export function measure() {
   if (h !== rowH) { rowH = h; rin.style.setProperty('--h', h + 'px'); }
 }
 
-// ── partes de la canción (las que armó el Baterista) ──
+// ── partes de la canción (las que se oyeron en la original, o las que armó el Baterista) ──
 function songParts() {
   const t = store.state.tracks.find((x) => x.drums && x.clips.length), plan = t && readPlan(t);
+  const song = store.state.song;
+  if (song && !plan?.bpm) return named(song.sections, song.start, (60 / song.bpm) * song.beats);
   if (!plan) return [];
   const m = store.state.metronome || { bpm: 120, beats: 4 }, bar = (60 / m.bpm) * m.beats;
-  const verses = plan.sections.filter((s) => s.type === 'verso').length;
-  let at = t.clips[0].start, v = 0;
-  return plan.sections.map((s) => {
+  return named(plan.sections, t.clips[0].start, bar);
+}
+function named(sections, at, bar) {
+  const verses = sections.filter((s) => s.type === 'verso').length;
+  let v = 0;
+  return sections.map((s) => {
     const p = { a: at, b: (at += s.bars * bar), name: typeName(s.type) + (s.type === 'verso' && verses > 1 ? ' ' + ++v : '') };
     return p;
   });
@@ -704,6 +710,12 @@ rin.addEventListener('dblclick', (ev) => {
   if (b) startRename(b.closest('.trk').dataset.tid);
 });
 
+ruler.addEventListener('contextmenu', (ev) => {
+  ev.preventDefault();
+  const at = secAt(ev.clientX), i = parts.findIndex((p) => at >= p.a && at < p.b), pos = { at: { x: ev.clientX, y: ev.clientY } };
+  if (i >= 0 && parts.length === store.state.song?.sections.length) openMenu(ruler, partMenu(i, at), pos);
+  else if (store.state.tracks.some((t) => t.kind === 'original')) openMenu(ruler, [{ label: 'Detectar las partes de la canción', onClick: () => detectSong() }], pos);
+});
 rin.addEventListener('contextmenu', (ev) => {
   const clipEl = ev.target.closest('.clip[data-cid]');
   if (clipEl) {
