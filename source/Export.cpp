@@ -159,6 +159,14 @@ namespace
 
     constexpr auto lastFolderKey = "room99LastExportFolder";
 
+    /** The device's rate, except where the format can't take it: MP3 only exists at 32, 44.1 and 48 kHz, and with
+        the device at any other (88.2, 96, or a Bluetooth headset's 16) encodeMp3 would refuse the finished render. */
+    double renderRate (double deviceRate, bool mp3, bool clip)
+    {
+        const bool fits = mp3 ? deviceRate == 32000.0 || deviceRate == 44100.0 || deviceRate == 48000.0 : deviceRate > 0.0;
+        return fits && ! clip ? deviceRate : 48000.0;
+    }
+
     //==============================================================================
     /**
         One export, from the file chooser to `done`. It owns itself (`self`) until it has
@@ -255,7 +263,7 @@ namespace
             params.destFile           = tempFile->getFile();
             params.audioFormat        = edit.engine.getAudioFileFormatManager().getWavFormat();
             params.bitDepth           = mp3 ? 16 : 24;
-            params.sampleRateForAudio = deviceRate > 0.0 && ! clipOpts ? deviceRate : 48000.0;
+            params.sampleRateForAudio = renderRate (deviceRate, mp3, clipOpts.has_value());
             params.time               = clipOpts ? te::TimeRange (te::TimePosition::fromSeconds (clipOpts->start), te::TimePosition::fromSeconds (clipOpts->end))
                                                  : te::TimeRange (te::TimePosition(), edit.getLength() + te::TimeDuration::fromSeconds (1.0));
             params.useMasterPlugins   = true;  // master volume, fades and plugins, as heard in playback
