@@ -320,7 +320,8 @@ namespace
     double tilt (const juce::File&);
 
     /** Renders the whole song through the master, measures it on the render thread (so the screen
-        never waits for it) and hands back the result on the message thread. */
+        never waits for it) and hands back the result on the message thread: with wantTilt only
+        the tilt, without it only the loudness (no peaks). */
     struct Measured { bool ok = false; room99::exporter::Loudness loudness; double tilt = 0.0; };
 
     struct RenderJob
@@ -350,9 +351,10 @@ namespace
 
             if (m.ok)
             {
-                m.loudness = room99::exporter::measure (*result);
                 if (wantTilt)
                     m.tilt = tilt (*result);
+                else
+                    m.loudness = room99::exporter::measure (*result, false);
             }
 
             juce::MessageManager::callAsync ([job, then, m]
@@ -581,8 +583,8 @@ void calibrate (te::Edit& edit, bool choosePreset, std::function<void (juce::var
         renderSong (edit, false, [&edit, st, verify, fail] (const Measured& f)
         {
             auto* mp = find (edit);
+            if (mp != nullptr) mp->mode = MasterPlugin::normal;   // before anything else: a failed render must not leave the limiter off
             if (mp == nullptr || ! f.ok) { fail(); return; }
-            mp->mode = MasterPlugin::normal;
 
             const auto& l = f.loudness;
             if (l.lufs <= -99.0) { fail(); return; }
@@ -605,8 +607,8 @@ void calibrate (te::Edit& edit, bool choosePreset, std::function<void (juce::var
     renderSong (edit, true, [&edit, level, fail] (const Measured& f)
     {
         auto* mp = find (edit);
+        if (mp != nullptr) mp->mode = MasterPlugin::normal;
         if (mp == nullptr || ! f.ok) { fail(); return; }
-        mp->mode = MasterPlugin::normal;
 
         const auto t = f.tilt;
         applyPreset (*mp, *findPreset (t < -26.0 ? "brillante" : t > -12.0 ? "calido" : "natural"));

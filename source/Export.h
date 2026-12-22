@@ -16,8 +16,9 @@ namespace room99::exporter
         absolute gate -70 LUFS, relative gate -10 LU), true peak (4x oversampled, dBTP) and sample peak of an audio file.
         Every channel is weighted 1.0, which is right for the mono and stereo files Room 99 deals with.
         -100 means silence (or nothing above the gates); an unreadable file gives the defaults (seconds = 0).
+        With peaks = false it skips both peaks (they stay at -100) and takes about a third as long.
         Safe to call from a background thread. */
-    Loudness measure (const juce::File& audioFile);
+    Loudness measure (const juce::File& audioFile, bool peaks = true);
 
     /** Asks the user where to save (FileChooser, default name "<session name>.wav" in the user's Music folder,
         remembering the last folder), renders the whole Edit (from 0 to the end of its last clip, plus a 1 s tail)

@@ -433,7 +433,7 @@ struct TruePeakMeter
     }
 };
 
-Loudness measure (const juce::File& audioFile)
+Loudness measure (const juce::File& audioFile, bool peaks)
 {
     // The filters' tails would otherwise decay into (slow) denormals during silence.
     const juce::ScopedNoDenormals noDenormals;
@@ -466,8 +466,11 @@ Loudness measure (const juce::File& audioFile)
         if (! reader->read (buffer.getArrayOfWritePointers(), numChannels, pos, numSamples))
             return {};
 
-        samplePeak = std::max (samplePeak, buffer.getMagnitude (0, numSamples));
-        truePeak.process (buffer.getArrayOfReadPointers(), numChannels, numSamples);
+        if (peaks)
+        {
+            samplePeak = std::max (samplePeak, buffer.getMagnitude (0, numSamples));
+            truePeak.process (buffer.getArrayOfReadPointers(), numChannels, numSamples);
+        }
 
         const auto* const* data = buffer.getArrayOfReadPointers();
 
