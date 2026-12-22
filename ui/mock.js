@@ -119,6 +119,7 @@ export function createMock(emit) {
     singMode: true,
     metronome: { mode: 'rec', bpm: 92, beats: 4, countIn: 1 },
     original: { pitch: 0, speed: 1 },
+    song: demo.has('vacio') ? null : { bpm: 92, start: 0.8, beats: 4, bars: 88, sections: [['intro', 5], ['verso', 14], ['coro', 13], ['verso', 14], ['coro', 13], ['puente', 8], ['coro', 13], ['final', 8]].map(([type, bars]) => ({ type, bars })) },
     master: { on: false, preset: 'natural', bass: 0, mid: 0, treble: 0, glue: 0.2, width: 1, target: -14, gain: 0, calibrated: false },
     device: { name: demo.has('sinaudio') ? '' : 'Mixer USB', input: 'Micrófono (U-120)', type: 'ASIO', sampleRate: 48000, bufferSize: 128, latencyMs: 9.8 },
   };
