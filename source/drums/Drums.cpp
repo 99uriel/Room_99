@@ -51,7 +51,7 @@ namespace
 
     struct Kit
     {
-        std::map<std::string, std::vector<Hit>> layers;   // folder -> hits, softest first
+        std::map<std::string, std::vector<Hit>, std::less<>> layers;   // folder -> hits, softest first; std::less<> finds a name without making a string (find runs on the audio thread)
         double rate = 44100.0;
         std::atomic<bool> ready { false };
         std::atomic<float> progress { -2.0f };   // -2 not started, -1 missing, 0..1 loading
@@ -179,14 +179,24 @@ namespace
                     buf.setSize (2, (int) r->lengthInSamples);
                     r->read (&buf, 0, buf.getNumSamples(), 0, true, true);
                 }
-                else if (premix (fm, dir, juce::String (i) + "-" + folder + "-", buf, rate))
+
+                // Not there, or left unfinished (it reads as 0 samples) by closing the app while the kit loaded.
+                if (buf.getNumSamples() == 0 && premix (fm, dir, juce::String (i) + "-" + folder + "-", buf, rate))
                 {
                     cached.getParentDirectory().createDirectory();
-                    std::unique_ptr<juce::OutputStream> os (cached.createOutputStream().release());
-                    if (os != nullptr)
-                        if (auto w = wav.createWriterFor (os, juce::AudioFormatWriterOptions{}.withSampleRate (rate)
-                                                                  .withNumChannels (2).withBitsPerSample (16)))
-                            w->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples());
+                    juce::TemporaryFile temp (cached);   // only takes its place once it's whole
+                    bool written = false;
+
+                    {
+                        std::unique_ptr<juce::OutputStream> os (temp.getFile().createOutputStream().release());
+                        if (os != nullptr)
+                            if (auto w = wav.createWriterFor (os, juce::AudioFormatWriterOptions{}.withSampleRate (rate)
+                                                                      .withNumChannels (2).withBitsPerSample (16)))
+                                written = w->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples());
+                    }
+
+                    if (written)
+                        temp.overwriteTargetFileWithTemporary();
                 }
 
                 if (buf.getNumSamples() > 0)
