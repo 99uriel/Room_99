@@ -273,6 +273,7 @@ export function createMock(emit) {
         case 'name': { const n = String(value || '').trim(); if (n) t.name = n.slice(0, 40); break; }
         default: throw new Error('Propiedad desconocida: ' + prop);
       }
+      if (prop === 'volume' || prop === 'pan') return { id, [prop]: t[prop] };
       return t;
     },
     addDrumTrack() { return clone(st); },

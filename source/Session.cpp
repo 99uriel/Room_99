@@ -1072,6 +1072,12 @@ juce::var Session::setTrack (const juce::String& trackId, const juce::String& pr
     }
 
     markChanged();
+
+    // A knob sends one of these per frame while it's dragged: it gets back only what changed,
+    // not every clip and drum hit of the track.
+    if (auto vp = t->getVolumePlugin(); vp != nullptr && (prop == "volume" || prop == "pan"))
+        return makeObject ({ { "id", trackId }, { prop == "volume" ? "volume" : "pan", (double) (prop == "volume" ? vp->getVolumeDb() : vp->getPan()) } });
+
     return trackToVar (*t);
 }
 

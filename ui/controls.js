@@ -39,9 +39,8 @@ export function setTrackProp(id, prop, value) {
     const cur = trackById(id);
     if (!cur) return;
     // (si ya iba un valor más nuevo en camino, hasNext lo evitó arriba)
-    const { clips, ...rest } = res;
-    Object.assign(cur, rest);
-    if (Array.isArray(clips)) cur.clips = clips;
+    const f = PROP_FIELD[prop];   // solo lo que se cambió: lo demás de la respuesta puede ser más viejo que otro control movido enseguida
+    if (f in res) cur[f] = res[f];
     syncTrack(id);
   }).catch((e) => { console.error(e); toast('El motor no aceptó el cambio', 'error'); }));
 }
