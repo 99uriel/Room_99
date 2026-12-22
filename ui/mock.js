@@ -363,6 +363,18 @@ export function createMock(emit) {
       }
       return st;
     },
+    // igual que el motor: corta las tomas en las orillas, prende la elegida y vuelve a juntar los pedazos
+    chooseTake(id, a, b) {
+      const t = st.tracks.find((x) => x.clips.some((c) => c.id === id)), me = t.clips.find((x) => x.id === id), end = (c) => c.start + c.length;
+      const mine = t.clips.filter((c) => c.name === me.name).map((c) => [Math.max(a, c.start), Math.min(b, end(c))]).filter(([x, y]) => y > x);
+      for (const at of mine.flat()) for (const c of [...t.clips]) if (at > c.start + 1e-3 && at < end(c) - 1e-3) api.splitClip(c.id, at);
+      for (const [x, y] of mine) for (const c of t.clips) if (c.start < y - 1e-3 && end(c) > x + 1e-3) c.muted = c.name !== me.name;
+      for (let i = 0; i < t.clips.length; i++) {
+        const c = t.clips[i], n = t.clips.findIndex((o) => o.name === c.name && !!o.muted === !!c.muted && Math.abs(o.start - end(c)) < 1e-4);
+        if (n >= 0) { c.length += t.clips[n].length; t.clips.splice(n, 1); i = -1; }
+      }
+      return st;
+    },
     moveClip(id, d) {
       const t = st.tracks.find((x) => x.clips.some((c) => c.id === id)), c = t.clips.find((x) => x.id === id);
       const hid = c.start < 1e-4 ? c.offset || 0 : 0, at = c.start - hid + d, nh = Math.max(0, -at);

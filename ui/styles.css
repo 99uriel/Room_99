@@ -228,6 +228,8 @@ svg{display:block}
 .clip .cn{min-width:0}
 .clip{container-type:inline-size}
 @container (max-width:120px){.tags .cn:not(:only-child){display:none}}   /* clip angosto: queda el botón de tomas */
+@container (max-width:80px){.clip .tk{padding:0 6px}.clip .tk span{display:none}}
+@container (max-width:20px){.clip .tk{display:none}}
 .clip .tk{flex:none;border-radius:0 0 7px 7px}
 .clip button:hover{filter:brightness(1.15)}
 .clip.recclip{background:var(--rec);box-shadow:inset 0 1px 0 rgba(255,255,255,.25);pointer-events:none;min-width:2px}

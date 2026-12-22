@@ -107,6 +107,8 @@ public:
                              double startSeconds = -1.0);
     /** Plays this take and mutes the takes it overlaps on its track. Returns state. */
     juce::var selectTake (const juce::String& clipId);
+    /** Plays this take only from start to end, over the others. Returns state. */
+    juce::var chooseTake (const juce::String& clipId, double start, double end);
     juce::var removeClip (const juce::String& clipId);
     juce::var moveClip (const juce::String& clipId, double seconds);
     juce::var trimClip (const juce::String& clipId, double start, double end);

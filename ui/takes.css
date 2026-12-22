@@ -1,0 +1,25 @@
+/* Escoger lo mejor de cada toma (takes.js) */
+.tkbox{width:min(1240px,calc(100vw - 48px));padding:22px 24px 18px}
+.tkbox .msub{margin:-6px 0 12px;font-size:13.5px;color:#a8957a}
+.tkhead,.tkrow{display:grid;grid-template-columns:148px minmax(0,1fr);gap:8px}
+.tkhead{padding-right:10px}
+.tkrule{position:relative;height:20px;overflow:hidden;cursor:pointer}
+.tkrule.parts{height:42px}
+.tkrows{max-height:calc(100vh - 270px);overflow-y:auto;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:#47362a transparent}
+.tkrow{height:60px;margin-bottom:4px}
+.tkname{min-width:0;padding:0 10px;border-radius:6px;background:#1a1310;text-align:left;cursor:pointer}
+.tkname:hover{background:#33251d}
+.tkname b{display:block;font:400 14px var(--med);color:#a8957a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tkname small{font-size:11.5px;color:#8d7d68}
+.tkrow.on .tkname b{color:var(--cream)}
+.tkrow.on .tkname small{color:var(--ochre)}
+.tklane{position:relative;border-radius:4px;background:#130e0b;overflow:hidden;cursor:crosshair;touch-action:none;user-select:none}
+.tklane canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.tkpick{position:absolute;top:0;bottom:0;border:2px solid var(--cream);border-radius:3px;background:rgba(236,216,184,.2);pointer-events:none}
+.tkpick b{position:absolute;left:3px;top:3px;padding:1px 7px;border-radius:4px;background:var(--cream);color:var(--heath);font:700 12px/17px var(--rock);white-space:nowrap}
+.tkpick.flip b{left:auto;right:3px}
+.tkph{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff1da;pointer-events:none}
+.tkfoot{display:flex;align-items:center;gap:14px;margin-top:12px}
+.tkfoot [data-k=play]{min-width:112px}
+.tkfoot .btn .ic{width:16px;height:16px}
+.tkhint{flex:1;font-size:12.5px;color:#a8957a}
