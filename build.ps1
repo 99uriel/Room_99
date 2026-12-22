@@ -7,7 +7,7 @@
     .\build.ps1 -KeepGoing      sigue compilando aunque falle un archivo (para ver todos los errores)
 
     Usa Visual Studio Build Tools 2019 (C++), Ninja de esa instalación y CMake 4.5 portátil
-    de D:\URIEL PROGRAMAS\PROYECTOS IA\CLAUDE\herramientas. No instala nada en el sistema;
+    de la carpeta «herramientas», junto a la del proyecto. No instala nada en el sistema;
     si falta el paquete de WebView2 (no va en el repo), lo baja de nuget.org a third_party.
 #>
 param(
