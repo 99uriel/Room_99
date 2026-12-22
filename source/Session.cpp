@@ -2455,8 +2455,29 @@ void Session::getPeaks (const juce::String& clipId, int numPoints, double from, 
     auto& formats = engine.getAudioFileFormatManager().readFormatManager;
 
     // The answer goes back through the message thread, and only if the Session is still there:
-    // the completion talks to the browser, which goes away first when quitting.
-    peakPool.addJob ([file, offset, length, points, &formats, done, weak = juce::WeakReference<Session> (this)]
+    // the completion talks to the browser, which goes away first when quitting. It leaves when the
+    // job is destroyed, so a job dropped by closeSession answers too (with void: the UI asks again).
+    struct Answer
+    {
+        std::function<void (juce::var)> done;
+        juce::WeakReference<Session> session;
+        juce::var peaks;
+
+        ~Answer()
+        {
+            juce::MessageManager::callAsync ([done = std::move (done), session = session, peaks = peaks]
+            {
+                if (session != nullptr && ! session->isShutDown)
+                    done (peaks);
+            });
+        }
+    };
+
+    auto answer = std::make_shared<Answer>();
+    answer->done = std::move (done);
+    answer->session = this;
+
+    peakPool.addJob ([file, offset, length, points, &formats, answer]
     {
         auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
         juce::Array<juce::var> peaks;
@@ -2490,11 +2511,7 @@ void Session::getPeaks (const juce::String& clipId, int numPoints, double from, 
             }
         }
 
-        juce::MessageManager::callAsync ([peaks, done, weak]
-        {
-            if (weak != nullptr)
-                done (peaks);
-        });
+        answer->peaks = peaks;
     });
 }
 

@@ -22,7 +22,7 @@ const pill = $('#loopPill'), lstrip = $('#lstrip'), partsEl = $('#parts'), rph =
 let recEl = null;
 let laneW = 1, sbw = -1, rowH = 0, ticksHtml = '', partsHtml = '', parts = [];
 let trkEls = new Map();        // trackId -> { key, el }: pistas ya construidas; se reutilizan si no cambiaron
-const peakCache = new Map();   // "clipId|largo|offset" -> { n, data, pending }
+const peakCache = new Map();   // "proyecto|clipId|largo|offset" -> { n, data, pending }
 let fv = null;                 // fundido que se está arrastrando: { id, in, out }
 const waves = new Map();       // clipId -> { cv, sig, data }: el canvas ya pintado; sobrevive a las reconstrucciones
 
@@ -354,7 +354,8 @@ export function markSelection() {
 }
 
 // ── formas de onda: cada canvas se pinta una vez y solo se repinta si cambia su tamaño, color o picos ──
-const peakKey = (c) => `${c.id}|${c.length}|${c.offset || 0}`;
+// (con el proyecto: los ids de clip empiezan igual en todos, y dos versiones de una canción duran lo mismo)
+const peakKey = (c) => `${store.state.session.name}|${c.id}|${c.length}|${c.offset || 0}`;
 
 export function drawWaves(only) {
   const items = [];
@@ -386,6 +387,7 @@ function drawOne({ id, wv, w, h }) {
     call('getPeaks', clip.id, need).then((data) => {
       entry.pending = false;
       if (Array.isArray(data)) { entry.data = data; entry.n = need; }
+      else if (peakCache.get(key) === entry) peakCache.delete(key);   // el motor la soltó al cerrar el proyecto: se vuelve a pedir
       drawWaves([clip.id]);
     }).catch(() => { entry.pending = false; });
   }

@@ -26,11 +26,11 @@ una simulación en memoria con el mismo contrato, para probar la interfaz sin el
 |---|---|---|
 | `getState` | — | `State` |
 | `transport` | `action`, `a?`, `b?`, `c?` | `Transport` |
-| `setTrack` | `trackId`, `prop`, `value` | `Track` (con `"arm"` el motor además manda `"state"`, porque armar una pista desarma las demás) |
+| `setTrack` | `trackId`, `prop`, `value` | `Track`; con `"volume"` o `"pan"` solo `{ id, volume }` o `{ id, pan }`, porque al arrastrar llegan muchos por segundo (con `"arm"` el motor además manda `"state"`, porque armar una pista desarma las demás) |
 | `addTrack` | `name` | `State` |
 | `removeTrack` | `trackId` | `State` |
 | `importOriginals` | — (abre el selector de archivos; lo que no sea WAV, AIFF, FLAC, Ogg o MP3 **por dentro** se convierte a WAV, `source/Decode.*`) | `State` |
-| `getPeaks` | `clipId`, `points`, `from?`, `seconds?` | `number[]` (0..1, uno por punto); con `from` y `seconds`, solo ese pedazo del clip (para el zoom) |
+| `getPeaks` | `clipId`, `points`, `from?`, `seconds?` | `number[]` (0..1, uno por punto); con `from` y `seconds`, solo ese pedazo del clip (para el zoom). `null` si el proyecto se cerró antes de terminar: hay que volver a pedirla |
 | `setInput` | `inputName` | `State` |
 | `getOutputs` | — (se pide al abrir el menú Output) | `{ outputs: string[], current: string }`, vacíos si no hay ninguna |
 | `setOutput` | `outputName` | `State` |
