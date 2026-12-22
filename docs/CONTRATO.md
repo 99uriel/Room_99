@@ -116,6 +116,7 @@ Los VST3 usan `"vst3:<identificador>"` tal como los devuelve `getAvailablePedals
 
 - Deshacer: `undo()`, `redo()` → estado (historial de Tracktion; Ctrl+Z, Ctrl+Y o Ctrl+Shift+Z).
 - Mapa de la canción, en el estado: `song`: `null` (todavía sin analizar) o `{ bpm, start, beats, bars, sections: [{ type, bars }] }`. El compás `n` (desde 0) empieza en `start + n * beats * 60 / bpm` segundos de la línea de tiempo; `bpm` puede traer decimales y ya viene ajustado a "Tono y velocidad". `type`: intro, verso, precoro, coro, puente, final.
+- Regla en compases (`ui/grid.js`, solo interfaz): con `song`, la regla, las líneas de las pistas y el imán usan compases y tiempos; el botón «Regla: compases / segundos» lo cambia y se recuerda en `localStorage['room99.regla']`. Mayús al arrastrar suelta el imán.
 - Metrónomo: `setMetronome({ mode: "off"|"rec"|"always", bpm, countIn: 0|1|2 })` → estado. En el estado: `metronome { mode, bpm, beats, countIn }`. La cuenta suena aunque el metrónomo esté apagado.
 - Original: `setOriginal({ pitch: -6..6, speed: 0.5..1 })` → estado; se aplica a todas las pistas originales (Signalsmith Stretch). En el estado: `original { pitch, speed }`, leído de los clips.
 - Tomas: cada clip trae `muted`. Una toma nueva silencia las que tapa en su pista (comparten más de 2 s, o la mitad de la más corta; si solo se rozan, suenan las dos); `selectTake(clipId)` → estado deja sonar esa y silencia las que se le enciman.

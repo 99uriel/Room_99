@@ -10,6 +10,7 @@ import { openDrummer } from './drummer.js';
 import { openQueOir, queOirLabel, onSeparation } from './maqueta.js';
 import { readPlan, STYLES, typeName } from './drumgen.js';
 import { ic } from './icons.js';
+import { gridOf, ticksOf, linesOf, placeText, barsText, magnet, snapLoop } from './grid.js';
 
 const rows = $('#rows'), rin = $('#rin'), ruler = $('#ruler'), ticksEl = $('#ticks');
 const zs = $('#zs'), zi = zs.firstElementChild, zAll = $('#zAll');
@@ -69,6 +70,7 @@ export function refreshView() {
   measure();
   placeClips();
   renderRuler();
+  renderLines();
   renderParts();
   drawWaves();
   updateLoop(true);
@@ -145,12 +147,39 @@ function renderParts() {
   if (html !== partsHtml) partsEl.innerHTML = partsHtml = html;
 }
 
+// ── compases: la regla, las líneas y el imán los siguen mientras no pidas segundos ──
+const LS_UNIT = 'room99.regla', zUnit = $('#zUnit');
+let useBars = true;
+try { useBars = localStorage.getItem(LS_UNIT) !== 'segundos'; } catch (_) { /* nada */ }
+const grid = () => (useBars ? gridOf(store.state?.song) : null);
+zUnit.addEventListener('click', () => {
+  useBars = !useBars;
+  try { localStorage.setItem(LS_UNIT, useBars ? 'compases' : 'segundos'); } catch (_) { /* nada */ }
+  refreshView();
+});
+function renderLines() {
+  const g = grid(), l = g ? linesOf(g, V.a, pps(), laneW) : { image: '', position: '', size: '' };
+  for (const { el } of trkEls.values()) {
+    const st = el.lastElementChild.style;
+    st.backgroundImage = l.image;
+    st.backgroundPosition = l.position;
+    st.backgroundSize = l.size;
+  }
+}
+
 // 0:12.3 (o 0:12.345 con d = 3)
 const fmtFine = (s, d) => { const q = Math.round(s * 10 ** d); return fmtTime(Math.floor(q / 10 ** d)) + '.' + String(q % 10 ** d).padStart(d, '0'); };
 
 // ── regla ──
 export function renderRuler() {
-  const span = spanOf();
+  const span = spanOf(), g = grid();
+  zUnit.hidden = !gridOf(store.state.song);
+  zUnit.textContent = g ? 'Regla: compases' : 'Regla: segundos';
+  if (g) {
+    const html = ticksOf(g, V.a, V.a + span * 0.97, pps()).map((t) => `<span class="tick${t.beat ? ' bt' : ''}" style="left:${pct(t.s).toFixed(3)}%">${t.text}</span>`).join('');
+    if (html !== ticksHtml) ticksEl.innerHTML = ticksHtml = html;
+    return;
+  }
   const maxTicks = Math.max(2, Math.min(12, Math.floor(laneW / 80)));
   const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
   const step = steps.find((s) => span / s <= maxTicks) || 600;
@@ -188,7 +217,7 @@ function clipHtml(c, t) {
   const q = t.maqueta ? queOirLabel(t) : '';
   const tag = t.drums ? `<button class="cn sub" data-act="drummer" title="Baterista: estilo, propuestas y partes">${esc(subText(t))}</button>`
     : q ? `<button class="cn" data-act="queoir" title="Qué instrumentos de la maqueta oír">Maqueta · ${q}</button>` : `<span class="cn">${esc(o ? subText(t) : c.name)}</span>`;
-  return `<div class="clip${t.drums ? ' dr' : ''}${s ? ' s' : ''}" data-cid="${esc(c.id)}" title="${t.drums ? 'Doble clic para editar los golpes' : esc(c.name) + (o ? '' : ' · arrástrala para moverla, o usa ← → · S la corta en la línea')}">` +
+  return `<div class="clip${t.drums ? ' dr' : ''}${s ? ' s' : ''}" data-cid="${esc(c.id)}" title="${t.drums ? 'Doble clic para editar los golpes' : esc(c.name) + (o ? '' : ' · arrástrala para moverla (con Mayús, sin imán), o usa ← → · S la corta en la línea')}">` +
     `<div class="tags">${tag}` +
     `${n > 1 ? `<button class="tk" data-act="takes" title="Elegir qué toma suena aquí">${n} tomas ▾</button>` : ''}</div>` +
     (t.kind === 'mine' && !t.drums ? ['l', 'r'].map((e) => `<i class="eg ${e}" data-eg="${e}" title="Arrastra la orilla para recortar · lo que quitas no se borra: regresa si la jalas de vuelta"></i>`).join('') : '') + '</div>';
@@ -450,7 +479,7 @@ export function updateLoop(force) {
     pill.style.width = `calc(${w.toFixed(4)}% - 2px)`;
     pill.classList.toggle('loop', on);
     const part = parts.find((p) => Math.abs(p.a - a) < 0.2 && Math.abs(p.b - b) < 0.2);
-    const times = `${fmtTime(a)} – ${fmtTime(b)}`;
+    const g = grid(), times = (g && barsText(g, a, b)) || `${fmtTime(a)} – ${fmtTime(b)}`;
     pill.textContent = !on && parts.length ? '' : px > 170 ? `Bucle · ${part ? part.name : times}` : px > 54 ? 'Bucle' : '';
     pill.title = 'Bucle · ' + times;
     lstrip.textContent = '';
@@ -499,19 +528,20 @@ const secAt = (clientX) => {
 };
 const snap = (s) => { const q = pps() > 60 ? 1000 : 10; return Math.round(s * q) / q; };   // de cerca, al milisegundo
 
-// regla: clic = ir ahí · arrastrar = marcar bucle
+// regla: clic = ir ahí · arrastrar = marcar bucle (se pega a los compases; con Mayús, libre)
 ruler.addEventListener('pointerdown', (ev) => {
   if (ev.button !== 0 || !store.state) return;
   const t0 = secAt(ev.clientX);
   startDrag(ev, (dx, dy, e) => {
     const t1 = secAt(e.clientX);
-    store.loopDrag = { a: Math.min(t0, t1), b: Math.max(t0, t1) };
+    const a = Math.min(t0, t1), b = Math.max(t0, t1), g = !e.shiftKey && grid();
+    store.loopDrag = g ? snapLoop(g, a, b, pps(), lengthOf()) : { a: snap(a), b: snap(b) };
     updateLoop();
   }, (moved) => {
     const d = store.loopDrag;
     store.loopDrag = null;
     if (moved && d && d.b - d.a >= (V.span ? 0.1 : 0.5)) {
-      const a = snap(d.a), b = snap(d.b);
+      const { a, b } = d;
       Object.assign(store.tick, { looping: true, loopStart: a, loopEnd: b });
       call('transport', 'loop', true, a, b).then(hooks.applyTransport);
     } else if (!moved) hooks.seek(snap(t0));
@@ -593,6 +623,7 @@ const moveOf = (c) => (mine(c) && !mv.edge ? mv.d : 0);
 const trimOf = (c) => (mine(c) && mv.edge ? { start: c.start + (mv.edge === 'l' ? mv.d : 0), end: c.start + c.length + (mv.edge === 'r' ? mv.d : 0) } : null);
 const movable = (hit) => hit && hit.track.kind === 'mine' && !hit.track.drums;
 
+const barHint = (s) => { const g = grid(); return g ? placeText(g, s) + ' · ' : ''; };
 function previewMove(c, d) {
   if (!mv || mv.id !== c.id) mv = { id: c.id, at: placeKey(c), d: 0 };
   mv.d = Math.max(d, 0.1 - c.start - c.length);   // que siempre quede algo a la vista
@@ -600,7 +631,7 @@ function previewMove(c, d) {
   mvl.hidden = false;
   mvl.style.left = clamp(pct(Math.max(0, at)), 0, 100) + '%';
   mvl.classList.toggle('flip', pct(at) > 75);
-  mvl.firstElementChild.textContent = `${fmtFine(Math.max(0, at), 3)} · ${ms < 0 ? '−' : '+'}${Math.abs(ms) < 1000 ? Math.abs(ms) + ' ms' : (Math.abs(ms) / 1000).toFixed(2) + ' s'}`;
+  mvl.firstElementChild.textContent = `${barHint(Math.max(0, at))}${fmtFine(Math.max(0, at), 3)} · ${ms < 0 ? '−' : '+'}${Math.abs(ms) < 1000 ? Math.abs(ms) + ' ms' : (Math.abs(ms) / 1000).toFixed(2) + ' s'}`;
   placeClips();
   drawWaves([c.id]);
 }
@@ -614,7 +645,7 @@ function previewTrim(c, edge, d) {
   mvl.hidden = false;
   mvl.style.left = clamp(pct(at), 0, 100) + '%';
   mvl.classList.toggle('flip', pct(at) > 75);
-  mvl.firstElementChild.textContent = `${fmtFine(at, 3)} · ${off < 0 ? 'regresa' : 'quita'} ${ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s'}`;
+  mvl.firstElementChild.textContent = `${barHint(at)}${fmtFine(at, 3)} · ${off < 0 ? 'regresa' : 'quita'} ${ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s'}`;
   placeClips();
   drawWaves([c.id]);
 }
@@ -648,14 +679,18 @@ rin.addEventListener('pointerdown', (ev) => {
   if (nudgeT) commitMove();
   const c = hit.clip, d0 = moveOf(c), k = pps(), edge = ev.target.closest('.eg')?.dataset.eg;
   const from = edge === 'r' ? c.start + c.length : c.start;   // lo que se acerca al imán: el principio, o la orilla que jalas
-  // imán: el cabezal, el bucle y las partes de la canción (6 px)
+  // imán: el cabezal, el bucle y las partes de la canción (6 px), y los compases o tiempos (4 px). Mayús lo suelta.
   const marks = [lastPos, +store.tick.loopStart || 0, +store.tick.loopEnd || 0, ...parts.map((p) => p.a)].filter((m) => Math.abs(m - from) > 0.0005);
-  startDrag(ev, (dx) => {
+  const g = grid();
+  startDrag(ev, (dx, dy, e) => {
     el.classList.add('mv');
     selectClip(c.id);
     let d = d0 + dx / k;
-    const near = marks.map((m) => m - from).sort((a, b) => Math.abs(a - d) - Math.abs(b - d))[0];
-    if (near !== undefined && Math.abs(near - d) * k < 6) d = near;
+    if (!e.shiftKey) {
+      const beat = g && magnet(g, from + d, k), pulls = marks.filter((m) => Math.abs(m - from - d) * k < 6);
+      if (g && beat !== null && Math.abs(beat - from) > 0.0005) pulls.push(beat);
+      if (pulls.length) d = pulls.map((m) => m - from).sort((a, b) => Math.abs(a - d) - Math.abs(b - d))[0];
+    }
     if (edge) previewTrim(c, edge, d); else previewMove(c, d);
   }, (moved) => { el.classList.remove('mv'); if (moved) commitMove(); }, el);
 });
