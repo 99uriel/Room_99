@@ -305,7 +305,8 @@ void AmpPlugin::applyToBuffer (const te::PluginRenderContext& fc)
 
     const auto& d = models[m];
     const float drive = d.driveMin * std::pow (d.driveMax / d.driveMin, gain->getCurrentValue());
-    const auto shape = [&] (float x) { return std::tanh (x + d.bias) - std::tanh (d.bias); };
+    const float rest = std::tanh (d.bias);
+    const auto shape = [&] (float x) { return std::tanh (x + d.bias) - rest; };
     // A note at -12 dBFS comes out at about -12 dBFS whatever the gain (before the trim).
     // Distortion squashes the dynamics, so it sounds louder at the same peak: trim it back.
     const float trim[] = { 1.0f, 0.7f, 0.45f, 1.0f };
