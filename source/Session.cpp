@@ -488,7 +488,9 @@ void Session::openSession (const juce::File& folder)
 
     if (editFile.existsAsFile())
     {
-        edit = te::loadEditFromFile (engine, editFile);
+        // An empty file (the PC went off while writing it) would load as a blank song, with no warning.
+        if (editFile.getSize() > 0)
+            edit = te::loadEditFromFile (engine, editFile);
 
         if (edit == nullptr)
         {
@@ -2264,8 +2266,16 @@ juce::var Session::restoreBackup (const juce::String& project, const juce::Strin
     if (isOpen)
         closeSession();
 
-    backupFolder (folder);   // what's there now can be brought back too
-    const bool copied = source.copyFileTo (folder.getChildFile ("sesion.tracktionedit"));
+    // The chosen copy goes aside first: backing up what's there now (it can be brought back too)
+    // keeps the last 20, and the one it drops may be this one.
+    juce::TemporaryFile chosen (folder.getChildFile ("sesion.tracktionedit"));
+    bool copied = source.copyFileTo (chosen.getFile());
+
+    if (copied)
+    {
+        backupFolder (folder);
+        copied = chosen.overwriteTargetFileWithTemporary();
+    }
 
     if (isOpen)
     {
