@@ -639,3 +639,5 @@ input.brange{-webkit-appearance:none;appearance:none;height:6px;padding:0;border
 .qfoot{display:flex;align-items:flex-end;gap:10px;margin-top:8px}
 .qnote{font-family:var(--book);font-size:11px;opacity:.6;line-height:1.35;flex:1;display:block;margin-top:6px}
 .qlink{background:none;border:0;color:var(--mu);font:11px var(--med);text-decoration:underline;cursor:pointer;white-space:nowrap;padding:0}
+.spdlg .sprng{width:130px;margin:0 10px 0 auto;padding:0;border:0;flex:none}
+.spdlg .spv{display:inline-block;width:58px;text-align:right;flex:none}

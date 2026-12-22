@@ -422,6 +422,10 @@ export function createMock(emit) {
       Object.assign(c, { start: a, length: b - a, offset: a - o, trimmed: a - o });
       return st;
     },
+    setSpotlight(id, v) {
+      st.tracks.flatMap((x) => x.clips).find((x) => x.id === id).spotlight = v || undefined;
+      return st;
+    },
     setFades(id, a, b) {
       Object.assign(st.tracks.flatMap((x) => x.clips).find((x) => x.id === id), { fadeIn: a, fadeOut: b });
       return st;

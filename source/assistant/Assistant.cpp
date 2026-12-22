@@ -311,6 +311,9 @@ namespace
         double recordingPeakDb = silenceDb; // peak of the clips' own files, at unity gain
         juce::File rendered;
         Stereo stereo;
+        std::vector<std::array<double, 3>> rides;   // start, end, dB: it steps back while another take has the spotlight
+        juce::var spot;                 // the spotlight of its own take, or void
+        juce::String spotClip;          // its longest take that sounds
         juce::var matchValues;          // { eq, reverb, doubler }: the assistant's "match" pedals now (or void)
         juce::var space;                // compareSpace(), for a voice with its part of the original
     };
@@ -964,6 +967,15 @@ namespace
     {
         const Frames* frames;
         double scale;
+        const TrackData* ridden = nullptr;   // a part read from its file: the spotlight's dips are added here
+        double at (size_t i) const
+        {
+            double db = 0.0;
+            if (ridden != nullptr)
+                for (auto& r : ridden->rides)
+                    db = std::min (db, fx::Spotlight::decibelsAt (((double) i + 0.5) * frameSeconds, r[0], r[1], r[2]));
+            return scale * std::pow (10.0, db / 10.0) * (*frames)[i].k;
+        }
     };
 
     /** Loudness (K-weighted) of `target` minus that of the sum of `others`, over the frames where the
@@ -981,7 +993,7 @@ namespace
             a += targetScale * target[i].k;
 
             for (auto& o : others)
-                b += o.scale * (*o.frames)[i].k;
+                b += o.at (i);
         }
 
         if (a <= 1.0e-12 || b <= 1.0e-12)
@@ -1337,6 +1349,33 @@ namespace
         return best;
     }
 
+    /** How a part sounds in my mix now. The rendered tracks already have their dips in the audio. */
+    Contribution heardNow (const TrackData& t)     { return { &t.frames, 1.0, t.source == "clips" ? &t : nullptr }; }
+
+    /** A solo against each group of the song, only while it plays (dB; void = silent there). */
+    juce::var spotlightMoment (const std::vector<TrackData>& tracks, const std::vector<Metrics>& metrics, size_t solo)
+    {
+        std::vector<Contribution> groups[4];   // mine, voice, guitars, band: as in fx::Spotlight
+
+        for (size_t j = 0; j < tracks.size(); ++j)
+        {
+            const auto& o = tracks[j];
+
+            if (j == solo || ! o.audible || o.bus || ! metrics[j].hasSound)
+                continue;
+
+            groups[o.kind == "mine" ? 0 : o.stem == "voz" ? 1 : o.stem.startsWith ("guitarra") ? 2 : 3].push_back (heardNow (o));
+        }
+
+        auto* v = new juce::DynamicObject();
+        const char* names[] = { "mine", "voice", "guitars", "band" };
+
+        for (int g = 0; g < 4; ++g)
+            v->setProperty (names[g], optionalVar (balanceOver (tracks[solo].frames, 1.0, metrics[solo].active, groups[g])));
+
+        return juce::var (v);
+    }
+
     /** "Que suene como la original": each of my tracks against its part of the separated song.
         Tone (band shares), level (balance against the rest, as in the record), stereo place and reverb. */
     juce::var matchOriginal (const std::vector<TrackData>& tracks, const std::vector<Metrics>& metrics)
@@ -1371,7 +1410,7 @@ namespace
                     continue;
 
                 if (tracks[j].audible)
-                    heard.push_back ({ &tracks[j].frames, 1.0 });
+                    heard.push_back (heardNow (tracks[j]));
 
                 if (tracks[j].stem.isNotEmpty() && j != s)
                     record.push_back ({ &tracks[j].frames, tracks[j].unityScale });
@@ -1379,7 +1418,7 @@ namespace
 
             const auto balance = balanceOver (t.frames, 1.0, metrics[i].active, heard);
             const auto refBalance = balanceOver (stem.frames, stem.unityScale, there.active, record);
-            const auto gap = balance && refBalance ? std::optional<double> (*balance - *refBalance) : std::nullopt;
+            const auto gap = balance && refBalance && t.spot.isVoid() ? std::optional<double> (*balance - *refBalance) : std::nullopt;
 
             out.add (makeObject ({ { "trackId", t.id }, { "name", t.name }, { "role", t.role },
                                    { "stemId", stem.id }, { "stemName", stem.name }, { "stem", stem.stem },
@@ -1420,7 +1459,10 @@ namespace
             for (auto& tag : t.assistantTags)
                 tags.add (tag);
 
+            const bool solo = t.kind == "mine" && t.audible && m.hasSound && t.role == "guitar" && partFor (t.role, t.name) == "guitarra_lead";
             trackVars.add (makeObject ({ { "id", t.id }, { "name", t.name }, { "kind", t.kind }, { "role", t.role },
+                                         { "moment", solo ? spotlightMoment (tracks, metrics, i) : juce::var() },
+                                         { "spotlight", t.spot }, { "spotClip", t.spotClip },
                                          { "volume", round1 (t.volumeDb) }, { "pan", round1 (t.pan * 100.0) / 100.0 },
                                          { "mute", t.mute }, { "solo", t.solo }, { "audible", t.audible },
                                          { "source", t.source }, { "faderGain", round1 (t.faderGainDb) },
@@ -1451,7 +1493,7 @@ namespace
 
             for (size_t j = 0; j < tracks.size(); ++j)
                 if (j != i && tracks[j].audible && ! tracks[j].bus && metrics[j].hasSound && ! sameGroup (tracks[j].role, t.role))
-                    heard.push_back ({ &tracks[j].frames, 1.0 });
+                    heard.push_back (heardNow (tracks[j]));
 
             const auto balance = balanceOver (t.frames, 1.0, metrics[i].active, heard);
 
@@ -1461,7 +1503,7 @@ namespace
             const auto ref = referenceFor (tracks, metrics, i);
             std::optional<double> refBalance;
 
-            if (ref)
+            if (ref && t.spot.isVoid())   // in the spotlight it is meant to be louder than the record's
             {
                 std::vector<Contribution> band;
 
@@ -1476,7 +1518,7 @@ namespace
             const bool rule = ! refBalance && (t.role == "vocal" || partFor (t.role, t.name) == "guitarra_lead");
 
             if (rule)
-                refBalance = -1.0;
+                refBalance = t.spot.isVoid() ? -1.0 : 0.5;
 
             const auto gap = refBalance ? std::optional<double> (*balance - *refBalance) : std::nullopt;
 
@@ -2094,7 +2136,7 @@ juce::var suggest (const juce::var& analysis)
             {
                 const auto bands = t["bands"];
                 const double body = bands["lowMid"], mids = bands["mid"], bite = bands["presence"], fizz = bands["brilliance"];
-                const double bodyGain = body < -16.0 ? 4.0 : body > mids + 4.0 ? -3.0 : 0.0;
+                const double bodyGain = body < -16.0 && body > -24.0 ? 4.0 : body > mids + 4.0 ? -3.0 : 0.0;
                 const double biteGain = bite > mids ? -3.0 : bite < mids - 13.0 ? 3.0 : 0.0;
                 const double fizzGain = fizz > -12.0 ? -3.0 : 0.0;
                 juce::StringArray what, why;
@@ -2163,8 +2205,29 @@ juce::var suggest (const juce::var& analysis)
                                  "bajo",
                                  pedalPayload (id, "reverb", "matchverb", makeObject ({ { "room", 0.5 }, { "wet", 0.15 } }))));
 
+            // Its moment: the rest steps back only while the solo plays.
+            if (mine && solo && t["moment"].isObject() && t["spotlight"].isVoid())
+            {
+                const auto m = t["moment"];
+                const auto ride = [&m] (const char* k, double wanted, double most)
+                {
+                    return m[k].isVoid() ? 0.0 : juce::jlimit (most, 0.0, roundToHalf ((double) m[k] - wanted));
+                };
+                const double myVoice = ride ("mine", 5.0, -12.0), voice = ride ("voice", 9.0, -15.0),
+                             guitars = ride ("guitars", 11.0, -18.0), band = ride ("band", 1.0, -4.0);
+
+                if (std::min ({ myVoice, voice, guitars, band }) <= -1.0)
+                    add (suggestion (id + ":spotlight", text ("Que tu solo protagonice"),
+                                     text ("Mientras suena el solo: tus otras pistas ") + number (myVoice) + text (" dB, la voz original ") + number (voice)
+                                       + text (" dB, las guitarras originales ") + number (guitars) + text (" dB y el resto ") + number (band)
+                                       + text (" dB. Al terminar todo regresa solo."),
+                                     text ("Ahorita compite con las voces y con el solo original. Así las voces lo acompañan sin taparlo."), "alto",
+                                     makeObject ({ { "op", "spotlight" }, { "trackId", id }, { "clipId", t["spotClip"] },
+                                                   { "values", makeObject ({ { "mine", myVoice }, { "voice", voice }, { "guitars", guitars }, { "band", band } }) } })));
+            }
+
             // Both solos at once. Turning the original off is for the whole song, so it is only advice.
-            if (auto b = balanceFor.find (id); mine && solo && b != balanceFor.end())
+            if (auto b = balanceFor.find (id); mine && solo && ! t["moment"].isObject() && b != balanceFor.end())
                 for (auto& o : *tracks)
                     if (o["id"] == b->second["referenceId"] && (bool) o["audible"] && (double) o["volume"] > -15.0)
                         add (suggestion (id + ":double", text ("También suena el solo original"),
@@ -2237,11 +2300,23 @@ juce::var suggest (const juce::var& analysis)
             }
 
             // 7. The original vocal still sounds under mine.
-            if (vocal.isObject() && vocal["originalAudibleId"].toString() == id && volume > -15.0)
-                add (suggestion (id + ":guide", text ("La voz original también suena"),
-                                 text ("Bájala a −15 dB para dejarla solo de guía (o silénciala con la M si ya no la necesitas)."),
-                                 text ("Dos voces cantando lo mismo se estorban y la tuya se oye menos."), "medio",
-                                 setTrackPayload (id, "volume", -15.0)));
+            if (vocal.isObject() && vocal["originalAudibleId"].toString() == id)
+            {
+                double myLufs = silenceDb;
+
+                for (auto& o : *tracks)
+                    if (o["id"] == vocal["trackId"])
+                        myLufs = o["lufs"];
+
+                const double under = myLufs - (double) t["lufs"];   // how far below mine it sounds
+                const double newVolume = juce::jlimit (-60.0, 6.0, roundToHalf (volume - (8.0 - under)));
+
+                if (under < 6.0)
+                    add (suggestion (id + ":guide", text ("Que la voz original acompañe a la tuya"),
+                                     text ("Bájala a ") + number (newVolume) + text (" dB: queda 8 dB debajo de tu voz, como un coro. Si no la quieres, apágala en «Qué oír»."),
+                                     text ("Está casi tan fuerte como la tuya; dos voces iguales cantando lo mismo se estorban."), "medio",
+                                     setTrackPayload (id, "volume", newVolume)));
+            }
         }
 
         if (headline.isEmpty())
@@ -2543,8 +2618,21 @@ void Assistant::analyse (std::function<void (juce::var)> done)
             justThis.add (track);
             t.bit = te::toBitSet (t.bus ? maquetaAndParts : justThis);
 
+            for (auto& s : fx::Spotlight::all (*edit))
+                if (const auto depth = s.depthFor (*track); depth < 0.0)
+                    t.rides.push_back ({ s.start, s.end, depth });
+
+            double longest = 0.0;
+
             for (auto* clip : track->getClips())
             {
+                if (const auto length = clip->getPosition().getLength().inSeconds(); ! clip->isMuted() && length > longest)
+                {
+                    longest = length;
+                    t.spotClip = clip->itemID.toString();
+                    t.spot = juce::JSON::parse (clip->state[fx::Spotlight::property].toString());
+                }
+
                 if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
                 {
                     const auto pos = wave->getPosition();
@@ -2938,6 +3026,31 @@ juce::var Assistant::applyOne (const juce::var& a)
         return makeObject ({ { "ok", true },
                              { "message", text ("Listo: ") + quoted (track->getName()) + text (" quedó en ") + now + "." },
                              { "undo", setTrackPayload (trackId, isVolume ? "volume" : "pan", old) } });
+    }
+
+    if (op == "spotlight")
+    {
+        const auto clipId = a["clipId"].toString();
+        const auto clipIn = [&clipId] (const juce::var& state)
+        {
+            if (auto* list = state["tracks"].getArray())
+                for (auto& t : *list)
+                    if (auto* clips = t["clips"].getArray())
+                        for (auto& c : *clips)
+                            if (c["id"].toString() == clipId)
+                                return c;
+            return juce::var();
+        };
+        const auto before = clipIn (session.getState());
+
+        if (before.isVoid())
+            return makeError (text ("Esa toma ya no existe. Analiza de nuevo."));
+
+        session.setSpotlight (clipId, a["values"]);
+
+        return makeObject ({ { "ok", true },
+                             { "message", a["values"].isObject() ? text ("Listo: tu solo protagoniza mientras suena.") : text ("Listo: ya nada se baja durante el solo.") },
+                             { "undo", makeObject ({ { "op", "spotlight" }, { "trackId", trackId }, { "clipId", clipId }, { "values", before["spotlight"] } }) } });
     }
 
     if (op == "pedal" || op == "removePedal")

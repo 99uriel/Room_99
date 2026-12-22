@@ -7,6 +7,7 @@ import { setTrackProp, bindWheel } from './controls.js';
 import { openCleaner } from './cleaner.js';
 import { openTakes, takeOf, inPieces, short } from './takes.js';
 import { openPitchFix } from './pitchfix.js';
+import { openSpotlight } from './spotlight.js';
 import { openDrums } from './drums.js';
 import { openDrummer } from './drummer.js';
 import { openQueOir, queOirLabel, onSeparation } from './maqueta.js';
@@ -231,7 +232,7 @@ function clipHtml(c, t) {
   const s = c.id === store.selClip;
   const q = t.maqueta ? queOirLabel(t) : '';
   const tag = t.drums ? `<button class="cn sub" data-act="drummer" title="Baterista: estilo, propuestas y partes">${esc(subText(t))}</button>`
-    : q ? `<button class="cn" data-act="queoir" title="Qué instrumentos de la maqueta oír">Maqueta · ${q}</button>` : `<span class="cn">${esc(o ? subText(t) : inPieces(t, c) ? short(c.name, t.name) : c.name)}</span>`;
+    : q ? `<button class="cn" data-act="queoir" title="Qué instrumentos de la maqueta oír">Maqueta · ${q}</button>` : `<span class="cn">${c.spotlight ? '★ ' : ''}${esc(o ? subText(t) : inPieces(t, c) ? short(c.name, t.name) : c.name)}</span>`;
   return `<div class="clip${t.drums ? ' dr' : ''}${s ? ' s' : ''}" data-cid="${esc(c.id)}" title="${t.drums ? 'Doble clic para editar los golpes' : esc(c.name) + (o ? '' : ' · arrástrala para moverla (con Mayús, sin imán), o usa ← → · S la corta en la línea')}">` +
     `<div class="tags">${tag}` +
     `${n > 1 ? `<button class="tk" data-act="takes" title="${esc(c.name)} · elegir qué toma suena aquí"><span>${n} tomas </span>▾</button>` : ''}</div>` +
@@ -876,6 +877,7 @@ rin.addEventListener('contextmenu', (ev) => {
         const c = clipById(cid).clip, on = c[f] > 0.006, v = on ? 0 : Math.min(1, c.length / 3);
         return { label: on ? `Quitar «${w.toLowerCase()} poco a poco»` : `${w} poco a poco`, sub: on ? `${c[f].toFixed(1)} s` : '1 s; ajusta con el punto', onClick: () => setFades(c, f === 'fadeIn' ? v : c.fadeIn || 0, f === 'fadeOut' ? v : c.fadeOut || 0) };
       }),
+      { label: 'Que protagonice…', sub: 'lo demás se baja mientras suena', onClick: () => openSpotlight(cid) },
       { label: 'Limpiar voz…', onClick: () => openCleaner(cid) },
       { label: 'Afinar voz…', onClick: () => openPitchFix(cid) },
       { label: 'Doblar a los lados', sub: 'más cuerpo', onClick: () => doubleTrack(tr) },

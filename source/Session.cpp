@@ -518,6 +518,12 @@ void Session::openSession (const juce::File& folder)
     if (isNew)
         createDefaultTracks();
 
+    bool added = false;
+    for (auto t : te::getAudioTracks (*edit))
+        added = room99::fx::FadePlugin::ensureOn (*t) || added;
+    if (added)
+        edit->getUndoManager().clearUndoHistory();   // the user didn't do that
+
     splitInputsToMono();
     prepareInputs();
 
@@ -825,6 +831,7 @@ juce::var Session::trackToVar (te::AudioTrack& t) const
                                  { "take",   c->getCurrentSourceFile().getFileName() },   // the pieces of a take share it
                                  { "fadeIn",  audio != nullptr ? audio->getFadeIn().inSeconds() : 0.0 },
                                  { "fadeOut", audio != nullptr ? audio->getFadeOut().inSeconds() : 0.0 },
+                                 { "spotlight", juce::JSON::parse (c->state[room99::fx::Spotlight::property].toString()) },
                                  { "muted",  c->isMuted() } }));
     }
 
@@ -2087,6 +2094,40 @@ juce::var Session::trimClip (const juce::String& clipId, double newStart, double
     return getState();
 }
 
+/** "Que protagonice": how many dB the rest of the song steps back while this take plays. void = no longer. */
+juce::var Session::setSpotlight (const juce::String& clipId, const juce::var& amounts)
+{
+    te::Clip::Ptr clip (te::findClipForID (*edit, te::EditItemID::fromString (clipId)));
+    auto track = clip != nullptr ? clip->getClipTrack() : nullptr;
+
+    if (track == nullptr || track->state.getProperty (kindProperty, kindMine).toString() != kindMine || ! canChangeStructure())
+        return getState();
+
+    if (isRecording())
+    {
+        toast (text ("Termina de grabar antes de cambiar quién protagoniza."));
+        return getState();
+    }
+
+    auto& um = edit->getUndoManager();
+    um.beginNewTransaction();
+
+    if (amounts.isObject())
+    {
+        auto* o = new juce::DynamicObject();
+        for (auto* k : { "mine", "voice", "guitars", "band" })
+            o->setProperty (k, juce::jlimit (-24.0, 0.0, std::round ((double) amounts[k] * 2.0) / 2.0));
+        clip->state.setProperty (room99::fx::Spotlight::property, juce::JSON::toString (juce::var (o), true), &um);
+    }
+    else
+    {
+        clip->state.removeProperty (room99::fx::Spotlight::property, &um);
+    }
+
+    markChanged();
+    return getState();
+}
+
 /** How long a clip takes to come in and to die away, in seconds. The maqueta's parts follow it. */
 juce::var Session::setFades (const juce::String& clipId, double in, double out)
 {
@@ -2660,8 +2701,8 @@ void Session::saveNow (std::function<void (juce::var)> done)
 
 void Session::markChanged()
 {
-    for (auto t : te::getAudioTracks (*edit))   // a take with fades may have come from another track
-        if (t->state.getProperty (kindProperty, kindMine).toString() == kindMine && room99::fx::FadePlugin::ensureOn (*t))
+    for (auto t : te::getAudioTracks (*edit))   // a take with fades, or with the spotlight, may have just arrived
+        if (room99::fx::FadePlugin::ensureOn (*t))
             holdUndoStep();   // one step with the change that asked for it
 
     ticksUntilSave = 60; // save about 2 s after the last change

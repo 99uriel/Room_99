@@ -127,6 +127,7 @@ public:
     void saveNow (std::function<void (juce::var)> done);
     juce::var trimClip (const juce::String& clipId, double start, double end);
     juce::var splitClip (const juce::String& clipId, double seconds);
+    juce::var setSpotlight (const juce::String& clipId, const juce::var& amounts);
     juce::var setFades (const juce::String& clipId, double in, double out);
     /** Copies of sesion.tracktionedit in <project>/respaldos, newest first: [{ file, modified }]. */
     juce::var listBackups (const juce::String& project);

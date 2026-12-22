@@ -25,6 +25,48 @@ namespace
     constexpr double tailBack = 1.5;         // after a take that fades out, echoes come back this slowly
 }
 
+const juce::Identifier Spotlight::property ("room99Spotlight");
+
+std::vector<Spotlight> Spotlight::all (te::Edit& edit)
+{
+    std::vector<Spotlight> found;
+
+    for (auto* t : te::getAudioTracks (edit))
+        for (auto* clip : t->getClips())
+            if (clip->state.hasProperty (property) && ! clip->isMuted())
+            {
+                const auto v = juce::JSON::parse (clip->state[property].toString());
+                const auto range = clip->getEditTimeRange();
+                const auto get = [&v] (const char* k) { return juce::jlimit (-24.0, 0.0, (double) v[k]); };
+                found.push_back ({ range.getStart().inSeconds(), range.getEnd().inSeconds(), t->itemID.toString(),
+                                   get ("mine"), get ("voice"), get ("guitars"), get ("band") });
+            }
+
+    return found;
+}
+
+double Spotlight::depthFor (te::AudioTrack& t) const
+{
+    if (t.itemID.toString() == track)
+        return 0.0;
+
+    if (t.state["room99Kind"].toString() != "original")
+        return t.state["room99Kind"].toString() == "drums" ? band : mine;
+
+    if ((bool) t.state["room99Maqueta"])
+        return 0.0;   // its parts play through it, each with its own
+
+    const auto stem = t.state["room99Stem"].toString();
+    return stem == "voz" ? voice : stem.startsWith ("guitarra") ? guitars : band;
+}
+
+double Spotlight::decibelsAt (double t, double start, double end, double depth)
+{
+    constexpr double before = 0.5, after = 1.0;   // it starts to step back just ahead of the first note
+    const double x = t < start ? (t - (start - before)) / before : t > end ? 1.0 - (t - end) / after : 1.0;
+    return depth * juce::jlimit (0.0, 1.0, x);
+}
+
 FadePlugin::FadePlugin (te::PluginCreationInfo info)  : Plugin (info) {}
 
 FadePlugin::~FadePlugin()
@@ -36,9 +78,13 @@ bool FadePlugin::ensureOn (te::AudioTrack& track)
 {
     bool needed = false;
 
-    for (auto* clip : track.getClips())
-        if (auto* c = dynamic_cast<te::AudioClipBase*> (clip))
-            needed = needed || c->getFadeIn().inSeconds() > shortestFade || c->getFadeOut().inSeconds() > shortestFade;
+    for (auto& s : Spotlight::all (track.edit))
+        needed = needed || s.depthFor (track) < 0.0;
+
+    if (track.state["room99Kind"].toString() != "original")   // an original's own fade is enough: it has no pedals
+        for (auto* clip : track.getClips())
+            if (auto* c = dynamic_cast<te::AudioClipBase*> (clip))
+                needed = needed || c->getFadeIn().inSeconds() > shortestFade || c->getFadeOut().inSeconds() > shortestFade;
 
     if (! needed || track.pluginList.findFirstPluginOfType<FadePlugin>() != nullptr)
         return false;
@@ -63,30 +109,46 @@ void FadePlugin::initialise (const te::PluginInitialisationInfo&)
 void FadePlugin::readTakes()
 {
     std::vector<Take> now;
+    std::vector<Ride> down;
 
     if (auto* track = dynamic_cast<te::AudioTrack*> (getOwnerTrack()))
     {
-        if (watcher.track != track->state)
+        if (watcher.song != edit.state)
         {
-            watcher.track.removeListener (&watcher);
-            watcher.track = track->state;
-            watcher.track.addListener (&watcher);
+            watcher.song = edit.state;
+            watcher.song.addListener (&watcher);
         }
 
-        for (auto* clip : track->getClips())
-            if (auto* c = dynamic_cast<te::AudioClipBase*> (clip); c != nullptr && ! c->isMuted())
-            {
-                const auto range = c->getEditTimeRange();
-                now.push_back ({ range.getStart().inSeconds(), range.getEnd().inSeconds(), c->getFadeIn().inSeconds(), c->getFadeOut().inSeconds() });
-            }
+        for (auto& s : Spotlight::all (edit))
+            if (const auto depth = s.depthFor (*track); depth < 0.0)
+                down.push_back ({ s.start, s.end, depth });
+
+        if (track->state["room99Kind"].toString() != "original")
+            for (auto* clip : track->getClips())
+                if (auto* c = dynamic_cast<te::AudioClipBase*> (clip); c != nullptr && ! c->isMuted())
+                {
+                    const auto range = c->getEditTimeRange();
+                    now.push_back ({ range.getStart().inSeconds(), range.getEnd().inSeconds(), c->getFadeIn().inSeconds(), c->getFadeOut().inSeconds() });
+                }
     }
 
     const juce::SpinLock::ScopedLockType sl (lock);
     takes.swap (now);
+    rides.swap (down);
 }
 
-float FadePlugin::gainAt (double t) const
+float FadePlugin::gainAt (double t, bool recording) const
 {
+    double lowest = 0.0;
+
+    for (auto& r : rides)
+        lowest = std::min (lowest, Spotlight::decibelsAt (t, r.start, r.end, r.depth));
+
+    const double ride = juce::Decibels::decibelsToGain (lowest);
+
+    if (recording)
+        return (float) ride;   // playing live over the take: it isn't the take that sounds
+
     double inside = -1.0, tail = 1.0;
 
     for (auto& k : takes)
@@ -104,19 +166,20 @@ float FadePlugin::gainAt (double t) const
         }
     }
 
-    return (float) (inside >= 0.0 ? inside : tail);
+    return (float) (ride * (inside >= 0.0 ? inside : tail));
 }
 
 void FadePlugin::applyToBuffer (const te::PluginRenderContext& fc)
 {
-    if (fc.destBuffer == nullptr || ! fc.isPlaying || (! fc.isRendering && edit.getTransport().isRecording()))
+    if (fc.destBuffer == nullptr || ! fc.isPlaying)
     {
-        lastEnd = -1.0;   // playing live over the take: it isn't the take that sounds
+        lastEnd = -1.0;
         return;
     }
 
     SCOPED_REALTIME_CHECK
     const double start = fc.editTime.getStart().inSeconds(), end = fc.editTime.getEnd().inSeconds();
+    const bool recording = ! fc.isRendering && edit.getTransport().isRecording();
     float to = last;
 
     {
@@ -125,9 +188,9 @@ void FadePlugin::applyToBuffer (const te::PluginRenderContext& fc)
         if (sl.isLocked())
         {
             if (std::abs (start - lastEnd) > 1.0e-3)   // the playhead jumped
-                last = gainAt (start);
+                last = gainAt (start, recording);
 
-            to = gainAt (end);
+            to = gainAt (end, recording);
         }
     }
 
