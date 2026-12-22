@@ -146,7 +146,8 @@ namespace
                     const auto rx = rangeOf (*x), ry = rangeOf (*y);
 
                     if (std::abs (rx.b - ry.a) > 1.0e-4 || rx.b < r.a - tiny || rx.b > r.b + tiny
-                         || std::abs (x->getGainDB() - y->getGainDB()) > 0.01f)
+                         || std::abs (x->getGainDB() - y->getGainDB()) > 0.01f
+                         || x->getFadeOut().inSeconds() > 0.006 || y->getFadeIn().inSeconds() > 0.006)   // a fade made by hand stays
                         continue;
 
                     // the older clip stays, with the start of one and the end of the other

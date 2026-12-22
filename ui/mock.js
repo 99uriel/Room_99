@@ -422,6 +422,10 @@ export function createMock(emit) {
       Object.assign(c, { start: a, length: b - a, offset: a - o, trimmed: a - o });
       return st;
     },
+    setFades(id, a, b) {
+      Object.assign(st.tracks.flatMap((x) => x.clips).find((x) => x.id === id), { fadeIn: a, fadeOut: b });
+      return st;
+    },
     splitClip(id, at) {
       const t = st.tracks.find((x) => x.clips.some((c) => c.id === id)), c = t.clips.find((x) => x.id === id), o = c.start - (c.offset || 0);
       c.source ??= (c.offset || 0) + c.length;

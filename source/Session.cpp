@@ -814,6 +814,7 @@ juce::var Session::trackToVar (te::AudioTrack& t) const
     for (auto c : t.getClips())
     {
         auto pos = c->getPosition();
+        auto* audio = dynamic_cast<te::AudioClipBase*> (c);
         clips.add (makeObject ({ { "id",     c->itemID.toString() },
                                  { "name",   c->getName() },
                                  { "start",  pos.getStart().inSeconds() },
@@ -822,6 +823,8 @@ juce::var Session::trackToVar (te::AudioTrack& t) const
                                  { "source", recordedLength (*c) },   // how long its WAV is
                                  { "trimmed", (double) c->state.getProperty (trimmedProperty, 0.0) },
                                  { "take",   c->getCurrentSourceFile().getFileName() },   // the pieces of a take share it
+                                 { "fadeIn",  audio != nullptr ? audio->getFadeIn().inSeconds() : 0.0 },
+                                 { "fadeOut", audio != nullptr ? audio->getFadeOut().inSeconds() : 0.0 },
                                  { "muted",  c->isMuted() } }));
     }
 
@@ -2084,6 +2087,50 @@ juce::var Session::trimClip (const juce::String& clipId, double newStart, double
     return getState();
 }
 
+/** How long a clip takes to come in and to die away, in seconds. The maqueta's parts follow it. */
+juce::var Session::setFades (const juce::String& clipId, double in, double out)
+{
+    te::Clip::Ptr clip (te::findClipForID (*edit, te::EditItemID::fromString (clipId)));
+    auto audio = dynamic_cast<te::AudioClipBase*> (clip.get());
+    auto track = audio != nullptr ? audio->getClipTrack() : nullptr;
+
+    if (track == nullptr || ! std::isfinite (in) || ! std::isfinite (out) || ! canChangeStructure())
+        return getState();
+
+    if (isRecording())
+    {
+        toast (text ("Termina de grabar antes de cambiar la entrada o la salida."));
+        return getState();
+    }
+
+    const double length = audio->getPosition().getLength().inSeconds();
+    in  = juce::jlimit (0.0, length, in);
+    out = juce::jlimit (0.0, length - in, out);
+
+    auto set = [&] (te::AudioClipBase& c)
+    {
+        c.setFadeOut ({});   // so the engine doesn't squeeze the new one against the old one
+        c.setFadeIn  (te::TimeDuration::fromSeconds (in));
+        c.setFadeOut (te::TimeDuration::fromSeconds (out));
+    };
+
+    edit->getUndoManager().beginNewTransaction();
+    set (*audio);
+
+    if (track->state.hasProperty (maquetaProperty))
+        for (auto t : te::getAudioTracks (*edit))
+            if (t->state.hasProperty (stemProperty))
+                for (auto c : t->getClips())
+                    if (auto part = dynamic_cast<te::AudioClipBase*> (c))
+                        set (*part);
+
+    if (track->state.getProperty (kindProperty, kindMine).toString() == kindMine)
+        room99::comp::softenCuts (*track);
+
+    markChanged();
+    return getState();
+}
+
 /** Cuts a recording in two at `seconds` of the song. Both pieces play as before until one is moved or deleted. */
 juce::var Session::splitClip (const juce::String& clipId, double seconds)
 {
@@ -2613,6 +2660,10 @@ void Session::saveNow (std::function<void (juce::var)> done)
 
 void Session::markChanged()
 {
+    for (auto t : te::getAudioTracks (*edit))   // a take with fades may have come from another track
+        if (t->state.getProperty (kindProperty, kindMine).toString() == kindMine && room99::fx::FadePlugin::ensureOn (*t))
+            holdUndoStep();   // one step with the change that asked for it
+
     ticksUntilSave = 60; // save about 2 s after the last change
 }
 

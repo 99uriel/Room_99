@@ -7,6 +7,7 @@ const char* AmpPlugin::xmlTypeName  = "room99amp";
 const char* GatePlugin::xmlTypeName = "room99gate";
 const char* NamPlugin::xmlTypeName  = "room99nam";
 const char* DoublerPlugin::xmlTypeName = "room99doubler";
+const char* FadePlugin::xmlTypeName = "room99fade";
 
 void registerPlugins (te::Engine& engine)
 {
@@ -14,6 +15,127 @@ void registerPlugins (te::Engine& engine)
     engine.getPluginManager().createBuiltInType<GatePlugin>();
     engine.getPluginManager().createBuiltInType<NamPlugin>();
     engine.getPluginManager().createBuiltInType<DoublerPlugin>();
+    engine.getPluginManager().createBuiltInType<FadePlugin>();
+}
+
+//==============================================================================
+namespace
+{
+    constexpr double shortestFade = 0.006;   // 5 ms is only there so a cut doesn't click
+    constexpr double tailBack = 1.5;         // after a take that fades out, echoes come back this slowly
+}
+
+FadePlugin::FadePlugin (te::PluginCreationInfo info)  : Plugin (info) {}
+
+FadePlugin::~FadePlugin()
+{
+    notifyListenersOfDeletion();
+}
+
+bool FadePlugin::ensureOn (te::AudioTrack& track)
+{
+    bool needed = false;
+
+    for (auto* clip : track.getClips())
+        if (auto* c = dynamic_cast<te::AudioClipBase*> (clip))
+            needed = needed || c->getFadeIn().inSeconds() > shortestFade || c->getFadeOut().inSeconds() > shortestFade;
+
+    if (! needed || track.pluginList.findFirstPluginOfType<FadePlugin>() != nullptr)
+        return false;
+
+    const auto volume = track.pluginList.indexOf (track.getVolumePlugin());
+
+    auto plugin = track.edit.getPluginCache().createNewPlugin (xmlTypeName, {});
+
+    if (plugin == nullptr)
+        return false;
+
+    track.pluginList.insertPlugin (plugin, volume < 0 ? -1 : volume + 1, nullptr);
+    return true;
+}
+
+void FadePlugin::initialise (const te::PluginInitialisationInfo&)
+{
+    lastEnd = -1.0;
+    readTakes();
+}
+
+void FadePlugin::readTakes()
+{
+    std::vector<Take> now;
+
+    if (auto* track = dynamic_cast<te::AudioTrack*> (getOwnerTrack()))
+    {
+        if (watcher.track != track->state)
+        {
+            watcher.track.removeListener (&watcher);
+            watcher.track = track->state;
+            watcher.track.addListener (&watcher);
+        }
+
+        for (auto* clip : track->getClips())
+            if (auto* c = dynamic_cast<te::AudioClipBase*> (clip); c != nullptr && ! c->isMuted())
+            {
+                const auto range = c->getEditTimeRange();
+                now.push_back ({ range.getStart().inSeconds(), range.getEnd().inSeconds(), c->getFadeIn().inSeconds(), c->getFadeOut().inSeconds() });
+            }
+    }
+
+    const juce::SpinLock::ScopedLockType sl (lock);
+    takes.swap (now);
+}
+
+float FadePlugin::gainAt (double t) const
+{
+    double inside = -1.0, tail = 1.0;
+
+    for (auto& k : takes)
+    {
+        if (t >= k.start && t < k.end)
+        {
+            double g = 1.0;
+            if (k.in > shortestFade)   g = std::min (g, (t - k.start) / k.in);
+            if (k.out > shortestFade)  g = std::min (g, (k.end - t) / k.out);
+            inside = std::max (inside, g);   // two takes that touch: the louder one rules
+        }
+        else if (k.out > shortestFade && t >= k.end && t < k.end + tailBack)
+        {
+            tail = std::min (tail, (t - k.end) / tailBack);
+        }
+    }
+
+    return (float) (inside >= 0.0 ? inside : tail);
+}
+
+void FadePlugin::applyToBuffer (const te::PluginRenderContext& fc)
+{
+    if (fc.destBuffer == nullptr || ! fc.isPlaying || (! fc.isRendering && edit.getTransport().isRecording()))
+    {
+        lastEnd = -1.0;   // playing live over the take: it isn't the take that sounds
+        return;
+    }
+
+    SCOPED_REALTIME_CHECK
+    const double start = fc.editTime.getStart().inSeconds(), end = fc.editTime.getEnd().inSeconds();
+    float to = last;
+
+    {
+        const juce::SpinLock::ScopedTryLockType sl (lock);
+
+        if (sl.isLocked())
+        {
+            if (std::abs (start - lastEnd) > 1.0e-3)   // the playhead jumped
+                last = gainAt (start);
+
+            to = gainAt (end);
+        }
+    }
+
+    if (last != 1.0f || to != 1.0f)
+        fc.destBuffer->applyGainRamp (fc.bufferStartSample, fc.bufferNumSamples, last, to);
+
+    last = to;
+    lastEnd = end;
 }
 
 namespace

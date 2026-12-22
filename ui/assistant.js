@@ -104,9 +104,10 @@ function render() {
   if (A.tab === 'match') { renderMatch(body, foot, tabs, rep); body.scrollTop = top; return; }
   if (!rep) {
     body.innerHTML = tabs + `<div class="as-intro">
-<p class="as-lead">Escucho cada pista y la canción completa, y te digo qué cambiar para que tu cover suene parejo y listo para subir.</p>
+<p class="as-lead">Escucho cada pista y la canción completa, y te digo qué cambiar para que tu cover suene mejor y listo para subir.</p>
 <ul class="as-checks">
   <li><b>Volumen de tu voz</b> contra la música, comparado con la voz original.</li>
+  <li><b>Tus guitarras y solos</b>: tono, sustain, eco, reverb y volumen.</li>
   <li><b>Claridad</b>: si los instrumentos tapan tu voz.</li>
   <li><b>Graves de más</b>, partes muy desparejas y grabaciones saturadas.</li>
   <li><b>Máster</b>: volumen de plataformas (−14 LUFS) y picos (−1 dBTP).</li>

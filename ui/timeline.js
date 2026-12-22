@@ -22,6 +22,7 @@ let recEl = null;
 let laneW = 1, sbw = -1, rowH = 0, ticksHtml = '', partsHtml = '', parts = [];
 let trkEls = new Map();        // trackId -> { key, el }: pistas ya construidas; se reutilizan si no cambiaron
 const peakCache = new Map();   // "clipId|largo|offset" -> { n, data, pending }
+let fv = null;                 // fundido que se está arrastrando: { id, in, out }
 const waves = new Map();       // clipId -> { cv, sig, data }: el canvas ya pintado; sobrevive a las reconstrucciones
 
 // cada instrumento con su color, según el nombre de la pista: icono, fondo, onda y texto de la etiqueta
@@ -234,7 +235,8 @@ function clipHtml(c, t) {
   return `<div class="clip${t.drums ? ' dr' : ''}${s ? ' s' : ''}" data-cid="${esc(c.id)}" title="${t.drums ? 'Doble clic para editar los golpes' : esc(c.name) + (o ? '' : ' · arrástrala para moverla (con Mayús, sin imán), o usa ← → · S la corta en la línea')}">` +
     `<div class="tags">${tag}` +
     `${n > 1 ? `<button class="tk" data-act="takes" title="${esc(c.name)} · elegir qué toma suena aquí"><span>${n} tomas </span>▾</button>` : ''}</div>` +
-    (t.kind === 'mine' && !t.drums ? ['l', 'r'].map((e) => `<i class="eg ${e}" data-eg="${e}" title="Arrastra la orilla para recortar · lo que quitas no se borra: regresa si la jalas de vuelta"></i>`).join('') : '') + '</div>';
+    (t.kind === 'mine' && !t.drums ? ['l', 'r'].map((e) => `<i class="eg ${e}" data-eg="${e}" title="Arrastra la orilla para recortar · lo que quitas no se borra: regresa si la jalas de vuelta"></i>`).join('') : '') +
+    (t.drums ? '' : ['l', 'r'].map((e) => `<i class="fd ${e}"></i><i class="fh ${e}" data-fd="${e}" title="${e === 'l' ? 'Entrar' : 'Salir'} poco a poco: arrastra el punto · doble clic lo quita"></i>`).join('')) + '</div>';
 }
 
 // Pone cada clip en su lugar. De lo que se sale de la vista solo queda un borde (1 %), así nada mide miles de píxeles.
@@ -248,6 +250,7 @@ function placeClips() {
     const cut = trimOf(c);
     const a = pct(cut ? cut.start : Math.max(0, c.start - (d ? hidden : 0) + d)), b = pct(cut ? cut.end : c.start + c.length + d);
     const l = Math.max(a, -1), r = Math.min(b, 101);
+    placeFades(el, c, a, b, l, r);
     wv.rel = V.a + (l / 100) * span - (c.start + d);   // segundos del audio en el borde izquierdo
     const box = r <= l ? '' : `${l.toFixed(4)}|${(r - l).toFixed(4)}`;
     if (box === wv.box && wv.el === el) continue;
@@ -633,6 +636,26 @@ let mv = null, nudgeT = 0;
 // mv.edge ('l' o 'r') es lo mismo con una orilla: la toma no se mueve, se recorta.
 const placeKey = (c) => `${c.start}|${c.offset || 0}|${c.length}`;
 const mine = (c) => mv && mv.id === c.id && mv.at === placeKey(c);
+// Entrada y salida poco a poco: la sombra del fundido y el punto que se arrastra. Los 5 ms contra el «clic» no se dibujan.
+const fades = (c) => (fv && fv.id === c.id ? [fv.in, fv.out] : [c.fadeIn || 0, c.fadeOut || 0]);
+function placeFades(el, c, a, b, l, r) {
+  const k = pps(), px = laneW / 100, wide = (b - a) * px, room = wide > 46;
+  fades(c).forEach((s, i) => {
+    const e = i ? 'r' : 'l', side = i ? 'right' : 'left', w = s > 0.006 ? Math.min(s * k, wide) : 0;
+    const out = (i ? r - b : a - l) * px;   // la orilla de verdad puede quedar fuera de la vista
+    const sh = el.querySelector('.fd.' + e), dot = el.querySelector('.fh.' + e);
+    if (!sh) return;
+    sh.style[side] = out + 'px';
+    sh.style.width = w + 'px';
+    dot.hidden = !room;
+    dot.classList.toggle('on', w > 0);
+    dot.style[side] = out + clamp(w, 12, wide - 12) - 7 + 'px';
+  });
+}
+function setFades(c, a, b) {
+  return call('setFades', c.id, a, b).then((st) => { fv = null; if (st.error) toast(st.error, 'error'); else hooks.applyState(st); refreshView(); }).catch(() => { fv = null; refreshView(); });
+}
+
 const moveOf = (c) => (mine(c) && !mv.edge ? mv.d : 0);
 const trimOf = (c) => (mine(c) && mv.edge ? { start: c.start + (mv.edge === 'l' ? mv.d : 0), end: c.start + c.length + (mv.edge === 'r' ? mv.d : 0) } : null);
 const movable = (hit) => hit && hit.track.kind === 'mine' && !hit.track.drums;
@@ -734,8 +757,29 @@ rin.addEventListener('pointerdown', (ev) => {
 });
 
 rin.addEventListener('pointerdown', (ev) => {
+  const dot = ev.target.closest('.fh'), el = dot && dot.closest('.clip'), c = el && clipById(el.dataset.cid)?.clip;
+  if (ev.button !== 0 || !c || store.tick.recording) return;
+  const left = dot.dataset.fd === 'l', k = pps(), [a, b] = fades(c), was = left ? a : b;
+  const from = Math.max(was, was > 0.006 ? 0 : 12 / k);   // el punto sin usar espera a 12 px de la orilla
+  startDrag(ev, (dx) => {
+    const s = clamp(from + (left ? dx : -dx) / k, 0, c.length - (left ? b : a)), v = s * k < 13 && was <= from && s <= 12 / k ? 0 : s;
+    fv = { id: c.id, in: left ? v : a, out: left ? b : v };
+    const at = left ? c.start + v : c.start + c.length - v;
+    mvl.hidden = false;
+    mvl.style.left = clamp(pct(at), 0, 100) + '%';
+    mvl.classList.toggle('flip', pct(at) > 75);
+    mvl.firstElementChild.textContent = v ? `${left ? 'entra' : 'sale'} en ${v.toFixed(2)} s` : 'sin fundido';
+    placeClips();
+  }, (moved) => { mvl.hidden = true; if (moved && fv) setFades(c, fv.in, fv.out); else fv = null; }, dot);
+});
+rin.addEventListener('dblclick', (ev) => {
+  const dot = ev.target.closest('.fh'), c = dot && clipById(dot.closest('.clip').dataset.cid)?.clip;
+  if (c) setFades(c, dot.dataset.fd === 'l' ? 0 : c.fadeIn || 0, dot.dataset.fd === 'l' ? c.fadeOut || 0 : 0);
+});
+
+rin.addEventListener('pointerdown', (ev) => {
   const el = ev.target.closest('.clip[data-cid]'), hit = el && clipById(el.dataset.cid);
-  if (ev.button !== 0 || !movable(hit) || ev.target.closest('[data-act]') || store.tick.recording) return;
+  if (ev.target.closest('.fh') || ev.button !== 0 || !movable(hit) || ev.target.closest('[data-act]') || store.tick.recording) return;
   if (nudgeT) commitMove();
   const c = hit.clip, d0 = moveOf(c), k = pps(), edge = ev.target.closest('.eg')?.dataset.eg;
   const from = edge === 'r' ? c.start + c.length : c.start;   // lo que se acerca al imán: el principio, o la orilla que jalas
@@ -828,6 +872,10 @@ rin.addEventListener('contextmenu', (ev) => {
     openMenu(clipEl, [
       { label: 'Cortar aquí', sub: 'S corta en la línea', onClick: () => splitAt(at, cid) },
       ...(takesOf(tr, clipById(cid).clip).length > 1 ? [{ label: 'Escoger lo mejor…', sub: 'un pedazo de cada toma', onClick: () => openTakes(tr.id, cid, songParts()) }] : []),
+      ...[['Entrar', 'fadeIn'], ['Salir', 'fadeOut']].map(([w, f]) => {
+        const c = clipById(cid).clip, on = c[f] > 0.006, v = on ? 0 : Math.min(1, c.length / 3);
+        return { label: on ? `Quitar «${w.toLowerCase()} poco a poco»` : `${w} poco a poco`, sub: on ? `${c[f].toFixed(1)} s` : '1 s; ajusta con el punto', onClick: () => setFades(c, f === 'fadeIn' ? v : c.fadeIn || 0, f === 'fadeOut' ? v : c.fadeOut || 0) };
+      }),
       { label: 'Limpiar voz…', onClick: () => openCleaner(cid) },
       { label: 'Afinar voz…', onClick: () => openPitchFix(cid) },
       { label: 'Doblar a los lados', sub: 'más cuerpo', onClick: () => doubleTrack(tr) },

@@ -29,6 +29,7 @@ Analysis: `{ version, session, seconds, sampleRate, targets:{lufs:-14,truePeak:-
 The rules (all thresholds are in `Assistant.cpp`):
 - **Level against the original**: compares my track against what plays with it. The reference is how the original stem of the same role sits against the other originals at 0 dB. With no original vocal, the reference is −1 dB.
 - **Low cut**: on my vocal when the graves band is above −14 dB (EQ low shelf at 90 Hz, −12 dB), or on my guitar when it is above −10 dB (80 Hz, −10 dB).
+- **Guitar** (the measures already include its pedals): tone EQ (body at 300 Hz: +4 dB when it is under −16 dB, −3 dB when it is 4 dB over the mids; presence at 3 kHz: −3 dB over the mids, +3 dB when 13 dB under; fizz at 7 kHz: −3 dB over −12 dB). For a **solo** (lead/solo/punteo/requinto/arreglo/riff in the name) also: compressor for sustain, delay in time with the song and reverb, each only if the track has none; it is not panned away from the centre; without a reference its level follows the vocal's rule.
 - **Compressor on the vocal**: when p90−p10 is above 12 dB or the crest factor is above 18 dB.
 - **Presence masking**: when the music is more than 3 dB louder in 2–5 kHz in at least 45 % of the frames where I sing. The fix is +3 dB at 3 kHz on the vocal and −2.5 dB on the loudest track in that band.
 - **Recording checks**: a recording that hit the top (≥ −0.3 dBFS) or was recorded too quietly (< −30 dBFS) gets advice only, with no apply.
@@ -78,6 +79,8 @@ The rules (all thresholds are in `Assistant.cpp`):
 The panel has two tabs: **Que suene como la original** (the default) and **Para plataformas** (the v1 report above). Both come from the same `assistantAnalyze` run.
 
 It needs the maqueta separated into parts (see "Maqueta separada con IA" in CONTRATO.md). Each of my tracks with sound is paired with one part by its name: voz → Voz, guitarra → Guitarra rítmica (or Guitarra lead when the name says lead/solo/punteo/requinto/arreglo/riff, falling back to the other guitar part), bajo → Bajo, piano/teclado → Piano, batería → Batería. The virtual drummer's track counts as mine.
+
+The part is measured **only in the passage I play** (`referenceFor`, ±1 s), not over the whole song. If the AI left a solo in the other guitar part (6 dB louder there), that one is the reference and the tone is copied with a tighter limit (4 dB). A part that is silent there gives no comparison. `partial` = the part also plays a good while elsewhere, so its stereo place is not used.
 
 **Analysis changes**
 - A sixth band, `brilliance` (5–8 kHz), so the curves have Graves, Cuerpo, Medios, Presencia, Brillo and Aire.

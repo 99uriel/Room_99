@@ -234,6 +234,11 @@ svg{display:block}
 .eg:after{content:"";position:absolute;top:26%;bottom:14%;left:3px;width:3px;border-radius:2px;background:#fff1da;opacity:0;transition:opacity .12s}
 .clip:hover .eg:after,.clip.s .eg:after{opacity:.75}
 @container (max-width:30px){.eg{width:4px}.eg:after{left:1px;width:2px}}
+.fd{position:absolute;top:21px;bottom:5px;z-index:1;pointer-events:none;background:rgba(8,8,10,.6)}   /* lo que calla el fundido */
+.fd.l{clip-path:polygon(0 0,100% 0,0 100%)}.fd.r{clip-path:polygon(0 0,100% 0,100% 100%)}
+.fh{position:absolute;top:22px;width:14px;height:14px;border-radius:50%;background:#fff1da;border:2px solid #261B15;cursor:ew-resize;opacity:0;transition:opacity .12s;z-index:1;touch-action:none}
+.fh.on,.clip:hover .fh,.clip.s .fh{opacity:1}
+.fh[hidden]{display:none}
 .clip.s:after{content:"";position:absolute;inset:0;border:2px solid #fff1da;border-radius:3px;pointer-events:none}
 .clip canvas{position:absolute;left:0;top:21px;width:100%;height:calc(100% - 26px);pointer-events:none}   /* sin margen: la onda cae exacta bajo la regla */
 .clip[hidden]{display:none}

@@ -157,4 +157,56 @@ namespace room99::fx
         juce::SmoothedValue<float> levelNow, delayNow, widthNow, centreNow;
         float copyAt (float samplesAgo) const;
     };
+
+    /*  The takes' fades, once more after the pedals. A clip's own fade goes into the pedals, and a
+        distorted amp or a compressor flattens it. It sits after the track's volume, it isn't a pedal
+        (the user never sees it) and it reads the fades from the track's clips. */
+    class FadePlugin  : public te::Plugin
+    {
+    public:
+        FadePlugin (te::PluginCreationInfo);
+        ~FadePlugin() override;
+
+        static const char* xmlTypeName;
+        static const char* getPluginName()                  { return "Fundidos"; }
+        /** Puts one on a track that has a take with fades. True if it had to. */
+        static bool ensureOn (te::AudioTrack&);
+
+        juce::String getName() const override               { return getPluginName(); }
+        juce::String getPluginType() override               { return xmlTypeName; }
+        juce::String getSelectableDescription() override    { return getName(); }
+        int getNumOutputChannelsGivenInputs (int n) override { return n; }
+        BusLayout getBusses() const override                { return BusLayout::singleStereoInOut(); }
+
+        void initialise (const te::PluginInitialisationInfo&) override;
+        void deinitialise() override {}
+        void applyToBuffer (const te::PluginRenderContext&) override;
+
+    private:
+        struct Take { double start, end, in, out; };
+        std::vector<Take> takes;        // guarded by lock
+        juce::SpinLock lock;
+        float last = 1.0f;
+        double lastEnd = -1.0;
+
+        void readTakes();
+        float gainAt (double seconds) const;
+
+        /** Hears the track's clips change. Its own object: te::Plugin already listens to its own state. */
+        struct Watcher  : juce::ValueTree::Listener, juce::AsyncUpdater
+        {
+            explicit Watcher (FadePlugin& p) : owner (p) {}
+            ~Watcher() override                             { cancelPendingUpdate(); track.removeListener (this); }
+            void changed (const juce::ValueTree& v)         { if (te::Clip::isClipState (v)) triggerAsyncUpdate(); }
+            void handleAsyncUpdate() override               { owner.readTakes(); }
+            void valueTreePropertyChanged (juce::ValueTree& v, const juce::Identifier&) override { changed (v); }
+            void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree& v) override             { changed (v); }
+            void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree& v, int) override      { changed (v); }
+
+            FadePlugin& owner;
+            juce::ValueTree track;
+        };
+
+        Watcher watcher { *this };
+    };
 }
