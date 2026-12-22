@@ -28,28 +28,6 @@ namespace
         return out;
     }
 
-    bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double rate, int bits)
-    {
-        f.deleteFile();
-        std::unique_ptr<juce::OutputStream> os (f.createOutputStream().release());
-
-        if (os == nullptr)
-            return false;
-
-        juce::WavAudioFormat wav;
-        auto opts = juce::AudioFormatWriterOptions{}.withSampleRate (rate)
-                                                     .withNumChannels (b.getNumChannels())
-                                                     .withBitsPerSample (bits)
-                                                     .withSampleFormat (bits == 32 ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint
-                                                                                   : juce::AudioFormatWriterOptions::SampleFormat::integral);
-        auto w = wav.createWriterFor (os, opts);
-
-        if (w == nullptr)
-            return false;
-
-        return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
-    }
-
     /** Runs deep-filter over `audio` (48 kHz) in place. */
     juce::String runAi (juce::AudioBuffer<float>& audio, juce::AudioFormatManager& formats,
                         const Options& o, const std::function<bool()>& shouldStop)
@@ -216,6 +194,28 @@ namespace
         if (peak > 0.0001f)
             b.applyGain (juce::Decibels::decibelsToGain (-1.0f) / peak);
     }
+}
+
+bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double rate, int bits)
+{
+    f.deleteFile();
+    std::unique_ptr<juce::OutputStream> os (f.createOutputStream().release());
+
+    if (os == nullptr)
+        return false;
+
+    juce::WavAudioFormat wav;
+    auto opts = juce::AudioFormatWriterOptions{}.withSampleRate (rate)
+                                                 .withNumChannels (b.getNumChannels())
+                                                 .withBitsPerSample (bits)
+                                                 .withSampleFormat (bits == 32 ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint
+                                                                               : juce::AudioFormatWriterOptions::SampleFormat::integral);
+    auto w = wav.createWriterFor (os, opts);
+
+    if (w == nullptr)
+        return false;
+
+    return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
 }
 
 juce::File deepFilterExe()

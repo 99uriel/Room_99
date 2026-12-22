@@ -11,7 +11,7 @@ let result = null, busy = false, progress = 0, stale = false;
 const listeners = new Set();
 
 // ♯ / ♭ en una fuente que sí los tiene (Cooper Black no).
-const pretty = (s) => esc(s).replace(/#/g, '<i class="acc">♯</i>')
+export const pretty = (s) => esc(s).replace(/#/g, '<i class="acc">♯</i>')
   .replace(/([A-G]|Do|Re|Mi|Fa|Sol|La|Si)b(?![a-z])/g, '$1<i class="acc">♭</i>');
 
 const originals = (st) => (st?.tracks || []).filter((t) => t.kind === 'original');
@@ -43,6 +43,8 @@ export function sync(st) {
 
 // Para el panel de letra: KEY.onResult((r) => LYRICS.setSuggestedChords(r.chords)).
 export function onResult(fn) { listeners.add(fn); if (result) fn(result); }
+// El último resultado, si todavía corresponde a las pistas de ahora.
+export const current = () => (stale ? null : result);
 function emit() { for (const fn of listeners) { try { fn(result); } catch (e) { console.error(e); } } }
 
 export async function detect() {

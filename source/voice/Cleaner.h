@@ -15,6 +15,9 @@ namespace room99::voice
     /** The deep-filter command-line tool, or a non-existent file if it isn't installed. */
     juce::File deepFilterExe();
 
+    /** Replaces `file` with a WAV of the buffer: 32 bits means floating point. */
+    bool writeWav (const juce::File& file, const juce::AudioBuffer<float>&, double rate, int bits);
+
     /** Reads `length` seconds of `source` from `offset`, cleans it and writes `dest` (48 kHz, 24-bit WAV).
         Blocking: call it from a background thread. Returns an empty string, or an error for the user.
         `shouldStop` is polled while the AI runs. */

@@ -353,6 +353,16 @@ export function createMock(emit) {
     calibrateMaster() { return new Promise((r) => setTimeout(() => { Object.assign(st.master, { on: true, preset: 'calido', bass: 1.5, treble: -1, glue: .4, width: 1.05, calibrated: true }); r({ ...st, result: { lufs: -14 } }); }, 900)); },
     setOriginal(p) { Object.assign(st.original, p); return st; },
     cleanVoice() { return new Promise((r) => setTimeout(() => r({ error: 'Limpiar voz solo funciona en la app.' }), 600)); },
+    tuneVoice() {
+      const before = [], after = [];
+      for (let i = 0; i < 1500; i++) {
+        const k = Math.floor(i / 60), base = [57, 60, 64, 62, 59, 65, 64, 60][k % 8], off = [-0.4, 0.3, -0.25, 0.45, -0.3, 0.2][k % 6];
+        const v = base + 0.25 * Math.sin(i / 1.6) * (i % 60 > 25);
+        before.push(i % 60 < 6 ? 0 : v + off); after.push(i % 60 < 6 ? 0 : v + off * 0.4);
+      }
+      return new Promise((r) => setTimeout(() => { const c = st.tracks.find((t) => t.kind === 'mine' && t.clips.length).clips[0]; r({ ...st, clip: c.id, result: { step: 0.02, before, after, centsBefore: 32, centsAfter: 13 } }); }, 600));
+    },
+    keepTake() { return st; },
     discardCleaned() { return Promise.resolve({ ...st }); },
     applyChain() { return Promise.resolve([]); },
     selectTake(id) {

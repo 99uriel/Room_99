@@ -437,6 +437,21 @@ svg{display:block}
 .vbtns{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:16px}
 .vbtns>:first-child{margin-right:auto}
 
+/* ── afinar voz ── */
+.vpitch{position:relative;height:220px;border-radius:10px;background:#1a1310;overflow:hidden}
+.vpitch>div{height:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:#47362a #1a1310}
+.vpitch canvas{display:block}
+.vpitch>span{position:absolute;inset:0;display:grid;place-items:center;padding:0 40px;text-align:center;font-size:12.5px;color:#a8957a}
+.vpitch>b{position:absolute;left:0;padding:0 6px;transform:translateY(-50%);font:10px var(--rock);color:#a8957a;background:#1a1310;pointer-events:none}
+.vlegend{display:flex;align-items:center;gap:14px;margin:8px 0 5px;font-size:12px;color:#a8957a}
+.vlegend i{display:inline-block;width:16px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle;background:var(--cream)}
+.vlegend .after i{background:var(--ochre)}
+.vlegend em{margin-left:auto;font-style:normal;color:var(--tx)}
+.vkey{padding:11px 0 10px;border-top:1px solid #3a2c22;margin-top:10px}
+.vkey .vopt{border:0;padding:0 0 8px;margin:0}
+.vkey .mseg button.n{flex:1;padding:7px 0;font-size:12px}
+.vkey .mseg.off{opacity:.4}
+
 /* ── prueba de nivel ── */
 .lbox{width:520px}
 .lbox .msub{margin:-6px 0 16px;font-size:13.5px;color:#a8957a}

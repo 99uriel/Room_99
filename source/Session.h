@@ -76,7 +76,13 @@ public:
     /** Cleans a take's voice into a new take over it (the original stays, muted).
         options { noise, echo, level, strength 0..2 }; done gets state plus { clip } or { error }. */
     void cleanVoice (const juce::String& clipId, const juce::var& options, std::function<void (juce::var)> done);
-    /** Removes a take made by cleanVoice and plays the original again. Returns state. */
+    /** Tunes a take's voice into a new take over it, like cleanVoice.
+        options { tonic -1..11 (-1 = every note), minor, tuningCents, strength 0..2 }; done gets state plus
+        { clip, result: { step, before, after, centsBefore, centsAfter } } or { error }. */
+    void tuneVoice (const juce::String& clipId, const juce::var& options, std::function<void (juce::var)> done);
+    /** Keeps the take made by cleanVoice or tuneVoice, as one undo step. Returns state. */
+    juce::var keepTake (const juce::String& clipId);
+    /** Removes a take made by cleanVoice or tuneVoice and plays the original again. Returns state. */
     juce::var discardCleaned (const juce::String& cleanClipId, const juce::String& originalClipId);
     bool isCleaning() const noexcept                        { return cleaning; }
     /** Virtual drums (docs/CONTRATO.md): a track that plays the DRS Kit from a MIDI clip. */
@@ -149,6 +155,10 @@ private:
     juce::String currentInput;          // Tracktion's device name, e.g. "Input channel 1"
     te::EditItemID armedTrackId;        // the track the user armed, kept across device changes
     bool singMode = false;
+    using TakeWork = std::function<juce::String (juce::AudioFormatManager&, const juce::File& source, double offset, double length,
+                                                 const juce::File& dest, std::function<bool()> shouldStop, juce::var& result)>;
+    void processTake (const juce::String& clipId, const juce::String& suffix, TakeWork, std::function<void (juce::var)> done);
+    std::unique_ptr<te::Edit::UndoTransactionInhibitor> takePreview;   // a processed take waiting to be kept or discarded
     void addStems (te::WaveAudioClip&, const juce::File& dir);
     void holdUndoStep();
     bool exporting = false, importing = false, cleaning = false, analysing = false, separating = false, choosingFiles = false, isShutDown = false;

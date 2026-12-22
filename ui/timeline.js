@@ -5,6 +5,7 @@ import { store, hooks, trackById, clipById } from './store.js';
 import { $, esc, clamp, fmtTime, fmtDb, dbToPos, panHtml, setPan, startDrag, dragState, openMenu, menuIsFor, closeMenu, toast } from './kit.js';
 import { setTrackProp, bindWheel } from './controls.js';
 import { openCleaner } from './cleaner.js';
+import { openPitchFix } from './pitchfix.js';
 import { openDrums } from './drums.js';
 import { openDrummer } from './drummer.js';
 import { openQueOir, queOirLabel, onSeparation } from './maqueta.js';
@@ -725,6 +726,7 @@ rin.addEventListener('contextmenu', (ev) => {
     openMenu(clipEl, [
       { label: 'Cortar aquí', sub: 'S corta en la línea', onClick: () => splitAt(at, cid) },
       { label: 'Limpiar voz…', onClick: () => openCleaner(cid) },
+      { label: 'Afinar voz…', onClick: () => openPitchFix(cid) },
       { label: 'Doblar a los lados', sub: 'más cuerpo', onClick: () => doubleTrack(tr) },
       { sep: true },
       { label: 'Borrar esta toma', sub: 'Supr', danger: true, onClick: deleteSelected },
