@@ -3,6 +3,7 @@
 #include "Export.h"
 #include "master/Master.h"
 #include "voice/Cleaner.h"
+#include "voice/PitchFix.h"
 #include "Fx.h"
 #include "drums/Drums.h"
 #include "drums/SongAnalysis.h"
@@ -277,6 +278,7 @@ void Session::closeSession()
     edit->getTransport().removeListener (this);
     edit->getTransport().stop (false, true);
     save();
+    takePreview.reset();
     edit = nullptr;
     armedTrackId = {};
 }
@@ -1305,6 +1307,50 @@ juce::var Session::setOriginal (const juce::var& settings)
 
 void Session::cleanVoice (const juce::String& clipId, const juce::var& options, std::function<void (juce::var)> done)
 {
+    room99::voice::Options o;
+    o.noise    = (bool) options.getProperty ("noise", true);
+    o.echo     = (bool) options.getProperty ("echo", false);
+    o.level    = (bool) options.getProperty ("level", true);
+    o.strength = (int)  options.getProperty ("strength", 1);
+
+    if (! (o.noise || o.echo || o.level))
+        return done (makeObject ({ { "error", text ("Elige al menos una opción.") } }));
+
+    processTake (clipId, " (limpia)", [o] (auto& formats, auto& source, double offset, double length, auto& dest, auto stop, juce::var&)
+    {
+        return room99::voice::clean (formats, source, offset, length, o, dest, stop);
+    }, std::move (done));
+}
+
+void Session::tuneVoice (const juce::String& clipId, const juce::var& options, std::function<void (juce::var)> done)
+{
+    room99::voice::PitchOptions o;
+    o.tonic       = juce::jlimit (-1, 11, (int) options.getProperty ("tonic", -1));
+    o.minor       = (bool) options.getProperty ("minor", false);
+    o.tuningCents = juce::jlimit (-50.0, 50.0, (double) options.getProperty ("tuningCents", 0.0));
+    o.strength    = (int) options.getProperty ("strength", 0);
+
+    processTake (clipId, " (afinada)", [o] (auto& formats, auto& source, double offset, double length, auto& dest, auto stop, juce::var& extra)
+    {
+        room99::voice::PitchLine line;
+        auto err = room99::voice::tune (formats, source, offset, length, o, dest, line, stop);
+
+        auto notes = [] (const std::vector<float>& v)
+        {
+            juce::Array<juce::var> a;
+            for (auto n : v) a.add (std::round (n * 100.0) / 100.0);
+            return juce::var (a);
+        };
+
+        extra = makeObject ({ { "step", line.step }, { "before", notes (line.before) }, { "after", notes (line.after) },
+                              { "centsBefore", line.centsBefore }, { "centsAfter", line.centsAfter } });
+        return err;
+    }, std::move (done));
+}
+
+/** Runs `work` on what a take plays and puts the result over it as a new take, playing. */
+void Session::processTake (const juce::String& clipId, const juce::String& suffix, TakeWork work, std::function<void (juce::var)> done)
+{
     auto clip = dynamic_cast<te::WaveAudioClip*> (te::findClipForID (*edit, te::EditItemID::fromString (clipId)));
     auto fail = [&] (const juce::String& why) { done (makeObject ({ { "error", why } })); };
 
@@ -1314,21 +1360,13 @@ void Session::cleanVoice (const juce::String& clipId, const juce::var& options, 
     if (isRecording() || ! canChangeStructure())
         return fail (text ("Ahorita no se puede: termina de grabar o exportar."));
 
-    room99::voice::Options o;
-    o.noise    = (bool) options.getProperty ("noise", true);
-    o.echo     = (bool) options.getProperty ("echo", false);
-    o.level    = (bool) options.getProperty ("level", true);
-    o.strength = (int)  options.getProperty ("strength", 1);
-
-    if (! (o.noise || o.echo || o.level))
-        return fail (text ("Elige al menos una opción."));
-
     auto source = clip->getOriginalFile();
     auto pos = clip->getPosition();
-    auto dest = source.getParentDirectory().getNonexistentChildFile (clip->getName() + " (limpia)", ".wav", false);
+    auto dest = source.getParentDirectory().getNonexistentChildFile (clip->getName() + suffix, ".wav", false);
     auto track = clip->getClipTrack()->itemID;
     auto name = clip->getName();
     auto gainDb = clip->getGainDB();
+    auto fadeIn = clip->getFadeIn(), fadeOut = clip->getFadeOut();   // a trimmed take starts in the middle of a sound
     auto& formats = engine.getAudioFileFormatManager().readFormatManager;
 
     cleaning = true;
@@ -1336,8 +1374,9 @@ void Session::cleanVoice (const juce::String& clipId, const juce::var& options, 
     ioPool.addJob ([=, &formats, done = std::move (done), weak = juce::WeakReference<Session> (this)]
     {
         auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
-        auto err = room99::voice::clean (formats, source, pos.getOffset().inSeconds(), pos.getLength().inSeconds(),
-                                         o, dest, [job] { return job != nullptr && job->shouldExit(); });
+        juce::var extra;
+        auto err = work (formats, source, pos.getOffset().inSeconds(), pos.getLength().inSeconds(), dest,
+                         [job] { return job != nullptr && job->shouldExit(); }, extra);
 
         juce::MessageManager::callAsync ([=]
         {
@@ -1348,26 +1387,35 @@ void Session::cleanVoice (const juce::String& clipId, const juce::var& options, 
 
             s->cleaning = false;
 
-            if (err.isNotEmpty() || ! dest.existsAsFile())
+            if (err.isNotEmpty() || ! dest.existsAsFile() || s->isRecording())
             {
                 dest.deleteFile();
-                done (makeObject ({ { "error", err.isNotEmpty() ? err : juce::String ("No se pudo limpiar.") } }));
+                done (makeObject ({ { "error", err.isNotEmpty() ? err : juce::String ("No se pudo procesar la toma.") } }));
                 return;
             }
 
+            // Until the user keeps it, everything is one undo step that discardCleaned takes back whole
+            s->takePreview.reset();
+            s->edit->getUndoManager().beginNewTransaction();
+            s->takePreview = std::make_unique<te::Edit::UndoTransactionInhibitor> (*s->edit);
+
             auto t = dynamic_cast<te::ClipTrack*> (te::findTrackForID (*s->edit, track));
             te::ClipPosition p { { pos.getStart(), pos.getLength() }, {} };
-            auto c = t != nullptr ? t->insertWaveClip (name + " (limpia)", dest, p, false) : nullptr;
+            auto c = t != nullptr ? t->insertWaveClip (name + suffix, dest, p, false) : nullptr;
 
             if (c == nullptr)
             {
-                done (makeObject ({ { "error", text ("No pude poner la voz limpia en la pista.") } }));
+                s->takePreview.reset();
+                done (makeObject ({ { "error", text ("No pude poner la toma nueva en la pista.") } }));
                 return;
             }
 
             c->setGainDB (gainDb);
+            c->setFadeIn (fadeIn);
+            c->setFadeOut (fadeOut);
             auto r = s->selectTake (c->itemID.toString());
             r.getDynamicObject()->setProperty ("clip", c->itemID.toString());
+            r.getDynamicObject()->setProperty ("result", extra);
             done (r);
         });
     });
@@ -1375,11 +1423,28 @@ void Session::cleanVoice (const juce::String& clipId, const juce::var& options, 
 
 juce::var Session::discardCleaned (const juce::String& cleanClipId, const juce::String& originalClipId)
 {
+    if (takePreview != nullptr && ! isRecording() && edit->getUndoManager().undoCurrentTransactionOnly())
+    {
+        takePreview.reset();
+        markChanged();
+        return getState();
+    }
+
+    takePreview.reset();
+
     if (auto c = te::findClipForID (*edit, te::EditItemID::fromString (cleanClipId)))
-        if (c->getName().endsWith ("(limpia)") && ! isRecording())
+        if ((c->getName().endsWith ("(limpia)") || c->getName().endsWith ("(afinada)")) && ! isRecording())
             c->removeFromParent();
 
     return selectTake (originalClipId);
+}
+
+juce::var Session::keepTake (const juce::String& clipId)
+{
+    auto r = selectTake (clipId);
+    takePreview.reset();
+    edit->getUndoManager().beginNewTransaction();
+    return r;
 }
 
 //==============================================================================
@@ -2102,7 +2167,7 @@ bool Session::canChangeStructure()
 
     if (cleaning)
     {
-        toast (text ("Espera a que termine de limpiar la voz."));
+        toast (text ("Espera a que termine de procesarse la voz."));
         return false;
     }
 

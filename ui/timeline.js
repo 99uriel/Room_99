@@ -6,6 +6,7 @@ import { $, esc, clamp, fmtTime, fmtDb, dbToPos, panHtml, setPan, startDrag, dra
 import { setTrackProp, bindWheel } from './controls.js';
 import { openCleaner } from './cleaner.js';
 import { openTakes, takeOf, inPieces, short } from './takes.js';
+import { openPitchFix } from './pitchfix.js';
 import { openDrums } from './drums.js';
 import { openDrummer } from './drummer.js';
 import { openQueOir, queOirLabel, onSeparation } from './maqueta.js';
@@ -780,6 +781,7 @@ rin.addEventListener('contextmenu', (ev) => {
       { label: 'Cortar aquí', sub: 'S corta en la línea', onClick: () => splitAt(at, cid) },
       ...(takesOf(tr, clipById(cid).clip).length > 1 ? [{ label: 'Escoger lo mejor…', sub: 'un pedazo de cada toma', onClick: () => openTakes(tr.id, cid, songParts()) }] : []),
       { label: 'Limpiar voz…', onClick: () => openCleaner(cid) },
+      { label: 'Afinar voz…', onClick: () => openPitchFix(cid) },
       { label: 'Doblar a los lados', sub: 'más cuerpo', onClick: () => doubleTrack(tr) },
       { sep: true },
       { label: 'Borrar esta toma', sub: 'Supr', danger: true, onClick: deleteSelected },
