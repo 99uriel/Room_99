@@ -5,6 +5,7 @@ import { store, hooks, trackById, clipById } from './store.js';
 import { $, esc, clamp, fmtTime, fmtDb, dbToPos, panHtml, setPan, startDrag, dragState, openMenu, menuIsFor, closeMenu, toast } from './kit.js';
 import { setTrackProp, bindWheel } from './controls.js';
 import { openCleaner } from './cleaner.js';
+import { openTakes, takeOf, inPieces, short } from './takes.js';
 import { openDrums } from './drums.js';
 import { openDrummer } from './drummer.js';
 import { openQueOir, queOirLabel, onSeparation } from './maqueta.js';
@@ -213,8 +214,14 @@ const todoText = (t) => (t.armed ? `Lista para grabar · ${store.state.currentIn
 
 // tomas del mismo pedazo de la canción: comparten más de 2 s, o la mitad de la más corta (igual que takesOverlap en el motor)
 const overlaps = (a, b) => Math.min(a.start + a.length, b.start + b.length) - Math.max(a.start, b.start) > Math.min(2, a.length / 2, b.length / 2);
-const takesOf = (t, c) => t.clips.filter((o) => overlaps(o, c)).sort((a, b) => a.start - b.start);
-const shown = (t, c) => !c.muted || !t.clips.some((o) => o !== c && !o.muted && overlaps(o, c));
+// una por toma, aunque esté en pedazos: el que suena, o el primero que se encima
+const takesOf = (t, c) => {
+  const by = new Map();
+  for (const o of t.clips) if (overlaps(o, c) && (!by.has(takeOf(o)) || o === c || (by.get(takeOf(o)) !== c && !o.muted))) by.set(takeOf(o), o);
+  return [...by.values()].sort((a, b) => a.start - b.start);
+};
+// una toma callada solo se ve si ahí no suena casi nada más
+const shown = (t, c) => !c.muted || t.clips.reduce((s, o) => s + (o === c || o.muted ? 0 : Math.max(0, Math.min(o.start + o.length, c.start + c.length) - Math.max(o.start, c.start))), 0) <= Math.min(2, c.length / 2);
 
 function clipHtml(c, t) {
   const o = t.kind !== 'mine' && !t.drums;
@@ -222,10 +229,10 @@ function clipHtml(c, t) {
   const s = c.id === store.selClip;
   const q = t.maqueta ? queOirLabel(t) : '';
   const tag = t.drums ? `<button class="cn sub" data-act="drummer" title="Baterista: estilo, propuestas y partes">${esc(subText(t))}</button>`
-    : q ? `<button class="cn" data-act="queoir" title="Qué instrumentos de la maqueta oír">Maqueta · ${q}</button>` : `<span class="cn">${esc(o ? subText(t) : c.name)}</span>`;
+    : q ? `<button class="cn" data-act="queoir" title="Qué instrumentos de la maqueta oír">Maqueta · ${q}</button>` : `<span class="cn">${esc(o ? subText(t) : inPieces(t, c) ? short(c.name, t.name) : c.name)}</span>`;
   return `<div class="clip${t.drums ? ' dr' : ''}${s ? ' s' : ''}" data-cid="${esc(c.id)}" title="${t.drums ? 'Doble clic para editar los golpes' : esc(c.name) + (o ? '' : ' · arrástrala para moverla (con Mayús, sin imán), o usa ← → · S la corta en la línea')}">` +
     `<div class="tags">${tag}` +
-    `${n > 1 ? `<button class="tk" data-act="takes" title="Elegir qué toma suena aquí">${n} tomas ▾</button>` : ''}</div>` +
+    `${n > 1 ? `<button class="tk" data-act="takes" title="${esc(c.name)} · elegir qué toma suena aquí"><span>${n} tomas </span>▾</button>` : ''}</div>` +
     (t.kind === 'mine' && !t.drums ? ['l', 'r'].map((e) => `<i class="eg ${e}" data-eg="${e}" title="Arrastra la orilla para recortar · lo que quitas no se borra: regresa si la jalas de vuelta"></i>`).join('') : '') + '</div>';
 }
 
@@ -771,6 +778,7 @@ rin.addEventListener('contextmenu', (ev) => {
     hooks.selectTrack(tr.id);
     openMenu(clipEl, [
       { label: 'Cortar aquí', sub: 'S corta en la línea', onClick: () => splitAt(at, cid) },
+      ...(takesOf(tr, clipById(cid).clip).length > 1 ? [{ label: 'Escoger lo mejor…', sub: 'un pedazo de cada toma', onClick: () => openTakes(tr.id, cid, songParts()) }] : []),
       { label: 'Limpiar voz…', onClick: () => openCleaner(cid) },
       { label: 'Doblar a los lados', sub: 'más cuerpo', onClick: () => doubleTrack(tr) },
       { sep: true },
@@ -832,13 +840,16 @@ function chooseTake(anchor, t, cid) {
   const c = t.clips.find((x) => x.id === cid);
   if (!c) return;
   if (menuIsFor(anchor)) { closeMenu(); return; }
-  const all = t.clips.slice().sort((a, b) => a.start - b.start);
+  const all = t.clips.slice().sort((a, b) => a.start - b.start), takes = takesOf(t, c);
+  const cut = takes.some((x) => inPieces(t, x));   // ya hay pedazos elegidos: se cambia solo este
   openMenu(anchor, [
     { head: 'QUÉ TOMA SUENA AQUÍ' },
-    ...takesOf(t, c).map((x) => ({
-      label: x.name || 'Toma ' + (all.indexOf(x) + 1), sub: fmtTime(x.start), checked: !x.muted,
-      onClick: () => call('selectTake', x.id).then(hooks.applyState),
+    ...takes.map((x) => ({
+      label: x.name || 'Toma ' + (all.indexOf(x) + 1), sub: cut ? '' : fmtTime(x.start), checked: !x.muted,
+      onClick: () => (cut ? call('chooseTake', x.id, c.start, c.start + c.length) : call('selectTake', x.id)).then((st) => { if (st.error) toast(st.error, 'error'); else hooks.applyState(st); }),
     })),
+    { sep: true },
+    { label: 'Escoger lo mejor…', sub: 'un pedazo de cada una', onClick: () => openTakes(t.id, cid, songParts()) },
   ]);
 }
 

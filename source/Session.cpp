@@ -9,13 +9,14 @@
 #include "drums/Separate.h"
 #include "BuildPaths.h"
 #include "Decode.h"
+#include "Comp.h"
 
 namespace
 {
     const juce::Identifier kindProperty ("room99Kind");
     const juce::String kindOriginal ("original"), kindMine ("mine"), kindDrums ("drums");
     const juce::Identifier stemProperty ("room99Stem"), maquetaProperty ("room99Maqueta"), songProperty ("room99Song");
-    const juce::Identifier trimmedProperty ("room99Trimmed");   // seconds of the WAV cut from the start of a take on purpose
+    using room99::comp::trimmedProperty;
 
     te::MidiClip* drumClipOf (te::AudioTrack& t)
     {
@@ -41,15 +42,6 @@ namespace
         return false;
     }
     constexpr int maxBackups = 20;
-
-    /** Two takes are alternatives when they share more than 2 s of the song, or half of the shorter one.
-        Neighbours that only touch both keep playing. The UI uses the same rule (overlaps, in timeline.js). */
-    bool takesOverlap (te::Clip& a, te::Clip& b)
-    {
-        auto ra = a.getEditTimeRange(), rb = b.getEditTimeRange();
-        auto half = std::min (ra.getLength().inSeconds(), rb.getLength().inSeconds()) / 2.0;
-        return ra.getIntersectionWith (rb).getLength().inSeconds() > std::min (2.0, half);
-    }
 
     /** How long the recording behind a clip is. If its file is missing, only what is already in the song. */
     double recordedLength (te::Clip& clip)
@@ -827,6 +819,7 @@ juce::var Session::trackToVar (te::AudioTrack& t) const
                                  { "offset", pos.getOffset().inSeconds() },
                                  { "source", recordedLength (*c) },   // how long its WAV is
                                  { "trimmed", (double) c->state.getProperty (trimmedProperty, 0.0) },
+                                 { "take",   c->getCurrentSourceFile().getFileName() },   // the pieces of a take share it
                                  { "muted",  c->isMuted() } }));
     }
 
@@ -1888,88 +1881,11 @@ juce::var Session::selectTake (const juce::String& clipId)
 
     if (clip != nullptr && clip->getClipTrack() != nullptr && ! isRecording())
     {
-        for (auto other : clip->getClipTrack()->getClips())
-            if (other != clip && takesOverlap (*other, *clip))
-                other->setMuted (true);
-
-        clip->setMuted (false);
+        room99::comp::play (*clip->getClipTrack(), *clip);
         markChanged();
     }
 
     return getState();
-}
-
-namespace
-{
-    /** The silenced takes that share their part of the song with this one, newest first. */
-    std::vector<te::Clip*> takesSilencedBy (te::ClipTrack& track, te::Clip& clip)
-    {
-        std::vector<te::Clip*> silenced;
-
-        if (! clip.isMuted())
-            for (auto other : track.getClips())
-                if (other != &clip && other->isMuted() && takesOverlap (*other, clip))
-                    silenced.push_back (other);
-
-        std::sort (silenced.begin(), silenced.end(),
-                   [] (auto a, auto b) { return a->itemID.getRawID() > b->itemID.getRawID(); });
-        return silenced;
-    }
-
-    /** A cut in the middle of a sound clicks: 5 ms of fade on every open edge. Two pieces of the same
-        recording that still touch keep playing as one, without fades between them. */
-    void softenCuts (te::ClipTrack& track)
-    {
-        const auto fade = te::TimeDuration::fromSeconds (0.005);
-        const auto touches = [] (te::Clip& before, te::Clip& after)
-        {
-            const auto a = before.getPosition(), b = after.getPosition();
-            return before.isMuted() == after.isMuted() && before.getCurrentSourceFile() == after.getCurrentSourceFile()
-                && std::abs ((b.getStart() - a.getEnd()).inSeconds()) < 1.0e-4
-                && std::abs ((b.getOffset() - a.getOffset() - a.getLength()).inSeconds()) < 1.0e-4;
-        };
-
-        for (auto c : track.getClips())
-        {
-            auto clip = dynamic_cast<te::AudioClipBase*> (c);
-
-            if (clip == nullptr)
-                continue;
-
-            bool openStart = true, openEnd = true;
-
-            for (auto other : track.getClips())
-            {
-                openStart = openStart && (other == c || ! touches (*other, *c));
-                openEnd   = openEnd   && (other == c || ! touches (*c, *other));
-            }
-
-            if (openStart ? clip->getFadeIn() < fade : clip->getFadeIn() == fade)    clip->setFadeIn  (openStart ? fade : te::TimeDuration());
-            if (openEnd   ? clip->getFadeOut() < fade : clip->getFadeOut() == fade)  clip->setFadeOut (openEnd   ? fade : te::TimeDuration());
-        }
-    }
-
-    /** A take that now covers others silences them (the same rule as recording over them). */
-    void silenceCovered (te::ClipTrack& track, te::Clip& clip)
-    {
-        if (! clip.isMuted())
-            for (auto other : track.getClips())
-                if (other != &clip && ! other->isMuted() && takesOverlap (*other, clip))
-                    other->setMuted (true);
-    }
-
-    /** Where nothing sounds any more, the newest take plays again. */
-    void playUncovered (te::ClipTrack& track, const std::vector<te::Clip*>& silenced)
-    {
-        for (auto take : silenced)
-        {
-            auto clips = track.getClips();
-
-            if (std::none_of (clips.begin(), clips.end(),
-                              [take] (auto c) { return c != take && ! c->isMuted() && takesOverlap (*c, *take); }))
-                take->setMuted (false);
-        }
-    }
 }
 
 /** Takes a recording out of the song. Its WAV stays in the project folder, so undo can bring it back.
@@ -1988,12 +1904,8 @@ juce::var Session::removeClip (const juce::String& clipId)
         return getState();
     }
 
-    auto silenced = takesSilencedBy (*track, *clip);
-
     edit->getUndoManager().beginNewTransaction();
-    clip->removeFromParent();
-    playUncovered (*track, silenced);
-    softenCuts (*track);
+    room99::comp::remove (*track, *clip);
     markChanged();
     return getState();
 }
@@ -2026,16 +1938,11 @@ juce::var Session::moveClip (const juce::String& clipId, double seconds)
     if (newLength < 0.1)
         return getState();
 
-    auto silenced = takesSilencedBy (*track, *clip);
     const auto newStart = te::TimePosition::fromSeconds (std::max (0.0, origin));
 
     edit->getUndoManager().beginNewTransaction();
-    clip->setPosition ({ { newStart, te::TimeDuration::fromSeconds (newLength) },
-                         te::TimeDuration::fromSeconds (offset - hidden + newHidden) });
-
-    silenceCovered (*track, *clip);
-    playUncovered (*track, silenced);
-    softenCuts (*track);
+    room99::comp::move (*track, *clip, { { newStart, te::TimeDuration::fromSeconds (newLength) },
+                                         te::TimeDuration::fromSeconds (offset - hidden + newHidden) });
     markChanged();
     return getState();
 }
@@ -2065,18 +1972,8 @@ juce::var Session::trimClip (const juce::String& clipId, double newStart, double
     if (end - start < 0.05)
         return getState();
 
-    auto silenced = takesSilencedBy (*track, *clip);
-
     edit->getUndoManager().beginNewTransaction();
-    clip->setPosition ({ { te::TimePosition::fromSeconds (start), te::TimePosition::fromSeconds (end) },
-                         te::TimeDuration::fromSeconds (start - origin) });
-
-    if (std::abs (start - pos.getStart().inSeconds()) > 1.0e-4)
-        clip->state.setProperty (trimmedProperty, start - origin, &edit->getUndoManager());
-
-    silenceCovered (*track, *clip);
-    playUncovered (*track, silenced);
-    softenCuts (*track);
+    room99::comp::trim (*track, *clip, start, end);
     markChanged();
     return getState();
 }
@@ -2108,8 +2005,33 @@ juce::var Session::splitClip (const juce::String& clipId, double seconds)
     if (auto piece = track->splitClip (*clip, at))
         piece->state.setProperty (trimmedProperty, piece->getPosition().getOffset().inSeconds(), &edit->getUndoManager());
 
-    softenCuts (*track);
+    room99::comp::softenCuts (*track);
     markChanged();
+    return getState();
+}
+
+/** From `start` to `end` (seconds of the song) this take sounds and the others of its track don't.
+    The rest stays as it was, and every take keeps its audio. */
+juce::var Session::chooseTake (const juce::String& clipId, double start, double end)
+{
+    te::Clip::Ptr clip (te::findClipForID (*edit, te::EditItemID::fromString (clipId)));
+    auto track = clip != nullptr ? clip->getClipTrack() : nullptr;
+
+    if (track == nullptr || track->state.getProperty (kindProperty, kindMine).toString() != kindMine
+         || ! std::isfinite (start) || ! std::isfinite (end) || ! canChangeStructure())
+        return getState();
+
+    if (isRecording())
+    {
+        toast (text ("Termina de grabar antes de escoger una toma."));
+        return getState();
+    }
+
+    edit->getUndoManager().beginNewTransaction();
+
+    if (room99::comp::choose (*track, *clip, start, end))
+        markChanged();
+
     return getState();
 }
 
@@ -2823,9 +2745,7 @@ void Session::recordingFinished (te::InputDeviceInstance&, te::EditItemID, const
 
     for (auto c : clips)
         if (auto track = c->getClipTrack())
-            for (auto other : track->getClips())
-                if (other != c && takesOverlap (*other, *c))
-                    other->setMuted (true);
+            room99::comp::play (*track, *c);
 
     requestState (0);
 
