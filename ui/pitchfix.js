@@ -63,7 +63,7 @@ const TUNE = {
   controls: () => `<div class="vkey"><div class="vopt"><span>Tonalidad<small>${keyNote()}</small></span>
       <div class="mseg">${[['mayor', 'Mayor'], ['menor', 'Menor'], ['todas', 'Todas las notas']].map(([k, l]) => `<button type="button" data-m="${k}" class="${o.mode === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="mseg ${o.mode === 'todas' ? 'off' : ''}">${NOTES.map((n, i) => `<button type="button" data-n="${i}" class="n ${o.mode !== 'todas' && o.tonic === i ? 'on' : ''}">${KEY.pretty(n)}</button>`).join('')}</div></div>
-    <div class="vopt"><span>Qué tanto<small>${['se oye natural, solo se acerca', 'casi en la nota', 'justo en la nota, se puede notar'][o.strength]}</small></span>${levelButtons(o.strength)}</div>`,
+    <div class="vopt"><span>Qué tanto<small>${['se oye natural, solo se acerca', 'casi en la nota', 'justo en la nota, se puede notar', 'Auto-Tune duro: sin vibrato ni deslices'][o.strength]}</small></span>${levelButtons(o.strength, ['Robot'])}</div>`,
   bind(box, changed) {
     const set = (values) => { Object.assign(o, values); touched = true; changed(); };
     box.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => set({ mode: b.dataset.m })));

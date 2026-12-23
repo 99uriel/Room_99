@@ -9,7 +9,7 @@ namespace room99::voice
         int tonic = -1;             // 0 = Do ... 11 = Si; -1 = every note (chromatic)
         bool minor = false;
         double tuningCents = 0.0;   // how far the song itself is from A = 440 Hz
-        int strength = 1;           // 0 suave, 1 media, 2 fuerte
+        int strength = 1;           // 0 suave, 1 media, 2 fuerte, 3 robot (every instant on the note, no vibrato or slides)
     };
 
     /** What the take sings, every `step` seconds, as MIDI notes in the song's tuning (0 = no pitch). */
