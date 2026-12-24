@@ -89,7 +89,7 @@ const CLEAN = {
   },
 };
 
-export const levelButtons = (strength) => `<div class="mseg">${LEVELS.map((l, i) => `<button type="button" data-s="${i}" class="${strength === i ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+export const levelButtons = (strength, more = []) => `<div class="mseg">${[...LEVELS, ...more].map((l, i) => `<button type="button" data-s="${i}" class="${strength === i ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 
 function render() {
   if (!dlg) return;

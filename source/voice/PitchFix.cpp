@@ -214,6 +214,9 @@ namespace
         if ((o.minor ? minor : major)[degree] != 0)
             return 0.0;
 
+        if (o.strength == 3)   // like a hard Auto-Tune, only the notes of the key exist
+            return 1.5;
+
         return o.minor && degree == 11 ? 0.3 : 0.6;   // the leading note of the minor key is common
     }
 
@@ -248,7 +251,7 @@ namespace
     {
         auto [lo, hi] = std::minmax_element (run.note.begin(), run.note.end());
         const int first = (int) std::floor (*lo) - 1, count = (int) std::ceil (*hi) + 2 - first, len = (int) run.note.size();
-        constexpr double change = 10.0;   // semitones x frames
+        const double change = o.strength == 3 ? 3.0 : 10.0;   // semitones x frames
         std::vector<double> total ((size_t) count, 0.0);
         std::vector<int> from ((size_t) (count * len), 0);
 
@@ -328,6 +331,26 @@ namespace
 
         if (held.empty())
             return;
+
+        // Robot: the pitch itself becomes a staircase, as with a hard Auto-Tune
+        if (o.strength == 3)
+        {
+            for (auto& n : notes)
+                for (int f = n.from; f < n.to; ++f)
+                    anchor[(size_t) f] = n.target;
+
+            for (auto& n : held)
+            {
+                error[0] += (n.to - n.from) * std::abs (n.target - n.centre);
+                error[2] += n.to - n.from;
+            }
+
+            run.shift = smooth (anchor, 0, len, 0.02);
+            for (size_t f = 0; f < run.shift.size(); ++f)
+                run.shift[f] = juce::jlimit (-2.0, 2.0, run.shift[f] - run.note[f]);
+
+            return;
+        }
 
         for (size_t i = 0; i < held.size(); ++i)
         {
